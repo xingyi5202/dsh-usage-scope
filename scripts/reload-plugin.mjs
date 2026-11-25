@@ -1,19 +1,24 @@
 #!/usr/bin/env node
 /**
- * reload-plugin.mjs — Reinstall this plugin into a selected dsh profile.
+ * reload-plugin.mjs — Reinstall dsh-usage-scope through the standalone dsh CLI.
  *
  * This is equivalent to the standard manual remove + add flow. Calling dsh's
  * bin.js through Node avoids PowerShell execution-policy blocks on dsh/pnpm
  * .ps1 shims and includes bundle reconciliation.
+ *
+ * This legacy helper targets profiles managed by a globally installed public
+ * dsh CLI. It cannot manage Desktop's reserved profile and is not a 0.9.0
+ * package/Loader identity migration; use DSH Desktop's Plugins page for that.
  *
  * Usage (from the repository root, or pass a path from another directory):
  *   node scripts/reload-plugin.mjs                      # default profile=web
  *   node scripts/reload-plugin.mjs --profile web        # select web explicitly
  *   node scripts/reload-plugin.mjs --profile headless   # select another profile
  *
- * The script updates only profile dependencies and node_modules. It leaves the
- * profile's cordis.patch.yml and plugin configuration untouched. Restart
- * `dsh web` and hard-refresh (Ctrl+F5) after it completes.
+ * The script uses a file: source spec and the dsh CLI. The CLI reconciles the
+ * profile's package dependencies, pnpm lockfile, node_modules, and ordered
+ * dsh.profile.bundles selection. It leaves cordis.patch.yml and plugin settings
+ * untouched. Restart `dsh web` and hard-refresh (Ctrl+F5).
  */
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
@@ -31,7 +36,7 @@ const DSH_BIN_CANDIDATES = [
 // The parent of this script's directory is the plugin source root.
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_DIR = resolve(SCRIPT_DIR, "..");
-const PACKAGE_NAME = "dsh-stats-decimal";
+const PACKAGE_NAME = "dsh-usage-scope";
 
 // ---- Argument parsing ---------------------------------------------------
 function parseArgs(argv) {

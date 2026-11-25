@@ -4,16 +4,40 @@ This guide records technical context, key decisions, and handoff information. In
 
 ## Current status
 
-- Minimum required Host: DeepSeek Harness `>=0.2.1-rc.1`. The runtime actually qualified for plugin `0.9.0` is DSH `v0.2.2-rc.1` (Host protocol 4); the qualification environment used Node `v24.20.0`. Package `0.9.0` declares `engines.dsh: ">=0.2.1-rc.1"`.
+- Minimum required Host: DeepSeek Harness `>=0.2.1-rc.1`. The runtime actually qualified for plugin `0.9.0` is DSH `v0.2.2-rc.1` (Host protocol 4); the qualification environment used Node `v24.20.0`. Package `0.10.0` declares the same `engines.dsh: ">=0.2.1-rc.1"` range.
 - Current maintained runtime and documentation surface: **DSH Desktop**. Desktop uses the full application through Electron with its own `$DSH_HOME/profiles/desktop`, plugin package-manager state, and bundled pnpm. `dsh.client.platform: "web"` remains the Cordis client-platform identifier for the embedded renderer. Local Today uses that renderer's IANA time zone and provider-neutral Session logs, for both the DeepSeek API-key and account-login routes. Manage plugins from the Desktop app's Plugins page and configure the Desktop profile separately.
 - Upstream reference: [DSH v0.2.2-rc.1 release](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.1).
 - Stack: ESM JavaScript, Cordis Host/client bundles, `@deepseek-ai/schemastery`, and `zod`.
 - The billing projection version is `stateVersion: 8`. Version 5 added statutory-holiday date spans; version 6 added localized holiday names; version 7 changed reported cache-write pricing; version 8 introduces the accepted provider-billed usage/read-model shape and refolds prior Sessions.
 - Session cost estimates cover model token usage only. Search and Fetch request fees are not included because Session records do not provide durable counts of billable successful requests. See [Search and Fetch pricing history](docs/PRICING_HISTORY.md).
-- For a GitHub installation, Desktop's profile package manager installs the dependencies declared by the plugin. Restart Desktop after installing or updating. To update an installed GitHub plugin, submit the same URL again through Add Plugin.
-- A Desktop local-directory installation is recorded as `link:` and does not install dependencies into the linked directory. Install the declared runtime dependencies in the repository before using this development path. The public `dsh` CLI does not manage the Desktop profile.
+- For a GitHub installation already migrated to package `dsh-usage-scope` `0.10.0`, Desktop's profile package manager installs the dependencies declared by the plugin. Restart Desktop after installing or updating. To update that installation, submit the same URL again through Add Plugin; `0.9.0` installations must follow the identity-upgrade steps in [README.md](README.md#upgrade-from-090).
+- A Desktop local-directory installation is recorded as `link:` and does not install dependencies into the linked directory. Install the declared runtime dependencies in the repository before using this development path. The Desktop-bundled `dsh plugin --profile desktop` CLI can manage the reserved Desktop profile; the general public `dsh` CLI cannot.
+- Package/project identity is `dsh-usage-scope`; Host and Loader ID and RPC prefix are `usage-scope`; the client module ID is `dsh-usage-scope`; locale keys use `usageScope`. Public configuration fields/defaults, the `billingLedger` projection key, and `stateVersion: 8` are unchanged.
+- At the 2026-11-25 migration preflight, public repository ID `1341569357` was named `xingyi5202/dsh-stats-decimal`. Read-only GitHub metadata now confirms that same ID as `xingyi5202/dsh-usage-scope`. The local `origin` is `git@github.com:xingyi5202/dsh-usage-scope.git` (SSH); the public GitHub installation URL copied from the Code menu is HTTPS, and both identify the same repository.
 
-## 0.9.0 current architecture and qualification
+## 0.10.0 identity migration
+
+The 0.10.0 release changes package and plugin-owned runtime identities only. The bundle registers Host/Loader ID `usage-scope` and package `dsh-usage-scope`; the browser module ID and plugin metadata use `dsh-usage-scope`; the locale namespace is `usage-scope` with `usageScope.*` dictionary keys; the dock item is `usage-scope-billing`; DOM attributes use `data-usage-scope-*`, CSS uses `dsh-us-*`, and the authenticated RPC paths/methods use `/api/usage-scope/*` and `usage-scope/*`. The public configuration keys/defaults, projection key `billingLedger`, wire/state shape, and state version `8` are retained, so 0.9.0 Sessions continue to use the same projection identity and event fold.
+
+### Desktop package-manager contract
+
+The local Desktop application inspected for this release is DSH `v0.2.2-rc.5`, and its bundled `@deepseek-ai/dsh-plugin-manager` is also `0.2.2-rc.5`. This inspection verifies package-manager behavior only; it does not qualify DSH `v0.2.2-rc.5` as a plugin runtime.
+
+- A Desktop package removal deselects the bundle and unloads its contributions before `pnpm remove`. Separately, disabling an individual Plugin row can add `disabled: true` to the last matching profile override. Package removal preserves the rest of the profile patch and user settings, but a failed removal can leave completed selection or dependency changes in place.
+- Adding or enabling a new bundle appends it to ordered `dsh.profile.bundles`; that can change precedence for overlapping bundle patches. A rename migration must keep exactly one package and preserve the intended bundle order.
+- The Desktop-bundled CLI uses its bundled pnpm and can manage the reserved `desktop` profile. It reconciles `dsh.profile.bundles` after successful dependency operations. The standalone public `dsh` CLI does not manage that reserved profile.
+- The installed Desktop recovery action named **Disable third-party plugins** is destructive to the profile patch layer: the inspected implementation renames the whole `cordis.patch.yml` to a timestamped `.bak-*` path and rewrites the selected bundle list to shipped defaults. It is not a package-upgrade or identity-migration path.
+- A `0.9.0` profile needs targeted package, bundle, lockfile, module-link, and Loader/name changes. Preserve the option values in the existing `cordis.patch.yml` entry; changing only the package name does not retarget a profile override from `stats-decimal` to `usage-scope`.
+
+The release's local replacement disposition is recorded in [GOVERNANCE-ADOPTION.md](GOVERNANCE-ADOPTION.md). It does not change shared SEG policy or authorize remote publication.
+
+## Shared governance adoption
+
+The consumer declaration in [GOVERNANCE-ADOPTION.md](GOVERNANCE-ADOPTION.md) pins SharedEngineeringGovernance v1.4.1 at commit `10739bb3390d252b3fb76bc4d293868bc1fc5ebd` and links the exact source instead of copying shared policy. It takes effect only after Architecture accepts the exact frozen DUS candidate. [GOVERNANCE-CANDIDATES.md](GOVERNANCE-CANDIDATES.md) is a public-safe, non-authoritative register; registration accepts no rule.
+
+This adoption changes no DSH runtime, pricing, or release qualification.
+
+## 0.9.0 architecture and qualification (historical)
 
 The detailed 0.8.x architecture notes below are retained as historical context. Where they conflict with this section, the 0.9.0 description is authoritative.
 
@@ -58,7 +82,7 @@ Balance is not written to the Session. Session logs reject unknown event types, 
 - `docs/localization-manifest.json`: Translated-document mapping, snapshot version, and release synchronization rules.
 - `cordis.patch.yml`: Cordis bundle registration entry.
 - `package.json`: Host runtime dependencies. A Desktop local `link:` installation requires dependencies in the linked source directory; a GitHub installation lets the Desktop profile's pnpm resolve and install them.
-- `scripts/reload-plugin.mjs`: Legacy local-profile reinstall helper retained outside the current Desktop-only maintenance scope.
+- `scripts/reload-plugin.mjs`: Legacy helper for profiles managed by the standalone public `dsh` CLI. It uses a `file:` source spec, does not access Desktop's reserved profile, and does not migrate the old 0.9.0 package or profile IDs. Use the Desktop manager for the release migration.
 - `scripts/check-deepseek-docs.mjs`: Compares official News entries, dated English updates, normalized English/Chinese token prices, Search/Fetch request prices and billing start, plus the existing navigation baseline.
 - `scripts/check-language-policy.mjs`: Checks English engineering prose while respecting documented localization, source-data, and example exceptions.
 - `README.md`, `README.zh.md`, `CHANGELOG.md`, and `AGENTS.md`: User instructions, the Chinese release-scoped README snapshot, release history, and repository maintenance rules.
@@ -100,7 +124,7 @@ Balance is not written to the Session. Session logs reject unknown event types, 
 
 - Resolve and use the API key only on the Host through `credentials.resolve()` using the `apiKeyEnv` reference from the active official adapter's settings snapshot (default `DEEPSEEK_API_KEY`). DSH's credentials service owns storage and precedence. Balance does not fall back to a different reference or directly inspect process environment for the key.
 - The API key must not enter the client bundle, projection, Session log, URL, or ordinary error output.
-- The Host exposes balance through the exact `/api/stats-decimal/getBalance` route. The client sends a Session ID and `AbortSignal`, never a trusted provider. It receives the resolved provider identity, balance numbers, and safe error markers.
+- The Host exposes balance through the exact `/api/usage-scope/getBalance` route. The client sends a Session ID and `AbortSignal`, never a trusted provider. It receives the resolved provider identity, balance numbers, and safe error markers.
 - The Host calls DSH `sessionController.projections({ sessionId }, signal)` to read the current `modelSelection` without resuming or activating an Agent. It applies the pinned Session Controller precedence: `next` (pending selection), otherwise `lastUsed`, otherwise `agentDefaultModel.currentSelection()` when the Session has no model history. An invalid Session/projection/default or unsupported provider fails closed.
 - `deepseek-account` uses only DSH `deepseekAccount.getBalance(AccountClientMetadata)` for the selected account balance. It sums the service's `value` recharge wallets and `bonusWallets` promotional wallets by currency. DSH returns `null` when there is no usable account session; API credentials are not read.
 - `deepseek-official` reads `total_balance` from `/user/balance`, which includes the unexpired granted and topped-up amounts.
@@ -213,8 +237,38 @@ English documentation is canonical. `README.zh.md` is a release-scoped comprehen
 
 ## Repository Git identity and local work area
 
-This repository uses the project-specific Safe Public Git identity `dsh-stats-decimal <dsh-stats-decimal@example.invalid>`. Do not change global Git identity. `.work/` is entirely transient local workspace and is ignored in full; do not track files there. `.githooks/` stores the maintained repository safety tools. Enable the identity check hook locally with:
+This repository uses the project-specific Safe Public Git identity `dsh-usage-scope <dsh-usage-scope@example.invalid>`. Do not change global Git identity. `.work/` is ignored local working space; do not track files there. Apply pinned SEG evidence-retention requirements before disposing of evidence in it; ignore status and age do not authorize disposal. `.githooks/` stores the maintained repository safety tools. Enable the identity check hook locally with:
 
 ~~~sh
 git config --local core.hooksPath .githooks
 ~~~
+
+For a fresh clone, use repository-local settings only:
+
+~~~sh
+git config --local user.name "dsh-usage-scope"
+git config --local user.email "dsh-usage-scope@example.invalid"
+git config --local core.hooksPath .githooks
+~~~
+
+Before a candidate commit, read back the effective author and committer with `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT`; inspect signing and text settings with:
+
+~~~sh
+git config --show-origin --show-scope --get-all core.hooksPath
+git config --show-origin --show-scope --get-all core.autocrlf
+git config --show-origin --show-scope --get-all core.safecrlf
+git config --show-origin --show-scope --get-all commit.gpgsign
+git config --show-origin --show-scope --get-all gpg.format
+git config --show-origin --show-scope --get-all user.signingkey
+git check-attr text eol -- README.md README.zh.md DEVELOPMENT.md AGENTS.md .gitignore .githooks/pre-commit
+~~~
+
+`.gitattributes` governs tracked text as LF and Windows `.bat`/`.cmd` files as CRLF.
+
+If `commit.gpgsign` has no effective configured value and no intentional signing policy needs preservation, use this repository's unsigned-history setting:
+
+~~~sh
+git config --local commit.gpgsign false
+~~~
+
+If any value is present, preserve it and do not run that command.

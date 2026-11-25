@@ -1,4 +1,4 @@
-# dsh-stats-decimal
+# dsh-usage-scope
 
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-v0.2.2--rc.1-4D6BFE)](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.1)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D6)](https://www.microsoft.com/windows)
@@ -7,6 +7,8 @@
 English | [中文](README.zh.md)
 
 This Cordis plugin runs in the DeepSeek Harness Desktop app. It preserves DSH's expandable native session statistics and adds provider-billed Session and Subagent costs, balances, and the current pricing period. Costs are calculated on the Host from Session events. Balance requests use Host-side RPC, so the API key never enters the renderer or Session log.
+
+The project and installable DSH package are named `dsh-usage-scope`. Its Host and Loader identity is `usage-scope`.
 
 ## Features
 
@@ -26,13 +28,16 @@ This Cordis plugin runs in the DeepSeek Harness Desktop app. It preserves DSH's 
 - [CHANGELOG.md](CHANGELOG.md): Release history and user-visible changes.
 - [DEVELOPMENT.md](DEVELOPMENT.md): Architecture, compatibility, validation, and release workflow.
 - [AGENTS.md](AGENTS.md): Repository rules for maintainers and automation.
+- [GOVERNANCE-ADOPTION.md](GOVERNANCE-ADOPTION.md): Shared governance source and DUS-local additions.
+- [GOVERNANCE-CANDIDATES.md](GOVERNANCE-CANDIDATES.md): Non-authoritative governance lesson register.
+- [Pinned SEG shared governance v1.4.1](https://github.com/xingyi5202/SharedEngineeringGovernance/blob/10739bb3390d252b3fb76bc4d293868bc1fc5ebd/governance/shared-governance.md): exact shared source adopted by DUS.
 - [docs/BILLING_CALENDAR.md](docs/BILLING_CALENDAR.md): Holiday billing rules and calendar sources.
 - [docs/PRICING_HISTORY.md](docs/PRICING_HISTORY.md): Historical rates and announcement evidence.
 - [docs/DEEPSEEK_NEWS_INDEX.md](docs/DEEPSEEK_NEWS_INDEX.md): Selected links from the official news sidebar.
 
 ## Compatibility and code map
 
-- Minimum required host: DeepSeek Harness `v0.2.1-rc.1` or later (plugin `0.9.0`). The runtime actually qualified for 0.9.0 is DSH `v0.2.2-rc.1`, Host protocol 4, with Node `v24.20.0` in the qualification environment.
+- Minimum required host: DeepSeek Harness `v0.2.1-rc.1` or later. The runtime actually qualified for plugin `0.9.0` is DSH `v0.2.2-rc.1`, Host protocol 4, with Node `v24.20.0` in the qualification environment. Version `0.10.0` changes plugin identity and installation metadata; it does not expand that runtime qualification.
 - Versions admitted by the minimum range may load, but later DSH versions are not automatically runtime-qualified. Historical RC.1 qualification remains limited to its original tested scope; raise the minimum only when a required Host capability or a demonstrated incompatibility warrants it.
 - The plugin uses projection, slot, and RPC contracts; this does not imply compatibility with versions outside the documented qualification record.
 - Desktop uses the separate `desktop` profile. Enable cost settings in that profile after installation.
@@ -75,13 +80,9 @@ Install the plugin through DeepSeek Harness Desktop's plugin management:
 
 1. Open the Plugins page in DSH Desktop.
 2. Choose Add Plugin.
-3. Enter the repository URL:
+3. On this repository's GitHub page, choose **Code**, select **HTTPS**, and copy the displayed clone URL.
 
-~~~text
-https://github.com/xingchenyang/dsh-stats-decimal
-~~~
-
-4. Choose Enable Now and restart DSH Desktop.
+4. Enter the copied URL, then choose Enable Now and restart DSH Desktop.
 
 The Desktop profile's pnpm installs the dependencies declared by the plugin. Unless a Git ref is specified, pnpm selects the latest commit on the default branch and records that commit in the profile lockfile. GitHub Releases do not select the installed commit.
 
@@ -97,9 +98,17 @@ This command prepares source dependencies; it does not install the plugin into D
 
 ## Update and uninstall
 
-To update a GitHub installation, open the Plugins page, enter the same repository URL in Add Plugin again, then restart Desktop. Uninstalling the plugin or reinstalling DSH Desktop is not required.
+To update a GitHub installation that already uses `0.10.0`, open the Plugins page, enter the same repository URL in Add Plugin again, then restart Desktop. Uninstalling the plugin or reinstalling DSH Desktop is not required.
 
-For a local source installation, update the linked source and re-submit the local directory if the Desktop plugin manager requires a refresh. Restart Desktop after the update.
+### Upgrade from 0.9.0
+
+Version `0.10.0` changes the package name and Loader/RPC identities. Before upgrading, back up the Desktop profile's `package.json`, both `pnpm-lock.yaml` files (the profile root and `node_modules/.pnpm/lock.yaml`), and `cordis.patch.yml`. Record whether the old bundle is selected in `dsh.profile.bundles`, its position, and whether its Loader entry is enabled. Remove the old `dsh-stats-decimal` package before adding `dsh-usage-scope`; adding the new package first can leave both bundles installed. DSH deselects the old bundle on removal and selects the new one at the end on installation. Move the new bundle to the old position if it was selected; if it was not selected, disable the new bundle after installation.
+
+In `cordis.patch.yml`, retarget every matching override from `id: stats-decimal` to `id: usage-scope`, including ID-only entries; change `name: 'dsh-stats-decimal'` only where that assertion exists. Preserve the order and every existing `config` and `disabled` value. Do not add another Loader registration: the new package bundle already contributes its single entry. Verify one new package dependency, the same bundle-selection state and order as before, and the same effective enabled/disabled state for the Loader entry. Restart Desktop after these checks.
+
+For a GitHub installation, remove the old package in DSH Desktop's Plugins page, then add the repository URL copied from the current GitHub **Code** menu. For a local-directory installation, remove the old package and add the repository directory again; DSH will record the new package as a `link:` dependency. The local source still needs its declared runtime dependencies installed in the repository directory. Use the same selection, order, and override checks for either installation type.
+
+Do not use DSH's **Disable third-party plugins** recovery action as an upgrade step. The inspected Desktop `v0.2.2-rc.5` implementation backs up the whole profile patch and resets the selected bundle list to its shipped defaults.
 
 To uninstall, remove the plugin through DSH Desktop's plugin management, then restart Desktop if prompted. The Desktop app is the supported installation and management surface for the current release.
 
@@ -108,8 +117,8 @@ To uninstall, remove the plugin through DSH Desktop's plugin management, then re
 Desktop reads `$DSH_HOME\profiles\desktop\cordis.patch.yml`. Create the file if it does not exist; its top level must be a YAML sequence:
 
 ~~~yaml
-- id: stats-decimal
-  name: 'dsh-stats-decimal'
+- id: usage-scope
+  name: 'dsh-usage-scope'
   config:
     enableCost: true
     cnyEnabled: true
@@ -190,6 +199,7 @@ For every enabled currency, provide `cacheHit`, `cacheMiss`, and `output` prices
 - “Today” amounts use the Desktop renderer's current IANA calendar date. Session covers only the open Session; Local Today covers all Sessions available through the current DSH Desktop profile's `sessionQuery` service.
 - Costs are estimates based on model token usage and the price table. They do not include Search or Fetch request fees. Direct Search and Fetch API requests are each priced at ¥5 / $0.75 per 1,000 successful requests; DeepSeek's server-side Search/Fetch calls through DSH, Claude Code, and Codex are announced to become billable at 2026-11-01 00:00 Beijing time (UTC+8). This plugin cannot count billable Search/Fetch requests from Session logs. See [price history](docs/PRICING_HISTORY.md). The final amount is determined by DeepSeek's official bill.
 - Balance is independent official API data. Unknown model pricing does not hide or change the balance returned by DeepSeek.
-- This independent personal project is not affiliated with or endorsed by DeepSeek, DeepSeek Harness, or OpenAI. Some implementation and documentation used AI assistance. The project is distributed under the [MIT License](LICENSE).
+- This project prioritizes the Owner's hobby and daily work and is offered as a public reusable starting point. Anyone may use, modify, and fork it under the [MIT License](LICENSE); independent fork maintainers govern their own versions. Only the Owner and agents the Owner explicitly authorizes maintain upstream. The project accepts no external change submissions and makes no commitment to third-party requirements, ongoing maintenance, support, or responses.
+- This independent project is not affiliated with or endorsed by DeepSeek, DeepSeek Harness, or OpenAI. Some implementation and documentation used AI assistance.
 
 The package version and Chinese snapshot synchronization status are recorded in the [localization manifest](docs/localization-manifest.json).

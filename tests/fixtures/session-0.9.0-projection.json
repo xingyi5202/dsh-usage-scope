@@ -1,0 +1,103 @@
+{
+  "kind": "synthetic-safe-fixture",
+  "sourceRelease": "0.9.0",
+  "sourceCommit": "3179943e077daa3ddcee82b5212b93d7ace5b6e9",
+  "session": {
+    "id": "synthetic-0.9.0-session",
+    "timeZone": "Europe/Paris",
+    "inheritedEventCount": 0,
+    "events": [
+      {
+        "type": "assistant/message",
+        "seq": 0,
+        "time": 1795485600000,
+        "data": {
+          "turn": 1,
+          "step": 1,
+          "usage": {
+            "inputTokens": 1000,
+            "cacheReadTokens": 200,
+            "cacheWriteTokens": 0,
+            "outputTokens": 50
+          },
+          "message": {
+            "source": {
+              "kind": "model",
+              "provider": "deepseek-official",
+              "model": "deepseek-flash"
+            }
+          }
+        }
+      }
+    ],
+    "savedProjection": {
+      "key": "billingLedger",
+      "stateVersion": 8,
+      "state": {
+        "usage": {
+          "inheritedEventCount": 0,
+          "tokens": {
+            "uncachedInput": 1000,
+            "cacheRead": 200,
+            "cacheWrite": 0,
+            "output": 50,
+            "reasoning": 0
+          },
+          "reasoningReported": false,
+          "currentModel": "deepseek-flash",
+          "currentProvider": "deepseek-official",
+          "last": {
+            "turn": 1,
+            "step": 1,
+            "buckets": {
+              "uncachedInput": 1000,
+              "cacheRead": 200,
+              "cacheWrite": 0,
+              "output": 50
+            },
+            "reasoning": 0,
+            "reasoningReported": false,
+            "model": "deepseek-flash",
+            "provider": "deepseek-official",
+            "time": 1795485600000,
+            "complete": true,
+            "source": "message"
+          },
+          "usageKnown": true
+        },
+        "cumulative": {
+          "CNY": 0.002408,
+          "USD": 0.0003612
+        },
+        "today": {
+          "CNY": 0.002408,
+          "USD": 0.0003612
+        },
+        "todayStamp": 1795474800000,
+        "pricingKnown": true
+      }
+    },
+    "nextEvent": {
+      "type": "assistant/message",
+      "seq": 1,
+      "time": 1795485660000,
+      "data": {
+        "turn": 2,
+        "step": 1,
+        "usage": {
+          "inputTokens": 400,
+          "cacheReadTokens": 100,
+          "cacheWriteTokens": 0,
+          "outputTokens": 25
+        },
+        "message": {
+          "source": {
+            "kind": "model",
+            "provider": "deepseek-official",
+            "model": "deepseek-flash"
+          }
+        }
+      }
+    }
+  }
+}

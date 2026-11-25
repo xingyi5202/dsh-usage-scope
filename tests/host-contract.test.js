@@ -198,9 +198,9 @@ async function makeBalanceRoute(options = {}) {
 		usdEnabled: true,
 		balance
 	});
-	const route = routes.find((candidate) => candidate.path === "/api/stats-decimal/getBalance");
+	const route = routes.find((candidate) => candidate.path === "/api/usage-scope/getBalance");
 	assert.ok(route, "Host registers the shared /api balance route");
-	assert.equal(route.path, "/api/stats-decimal/getBalance");
+	assert.equal(route.path, "/api/usage-scope/getBalance");
 	assert.deepEqual(Array.from(route.methods), ["POST"]);
 	assert.equal(route.requestBody, "buffered");
 	route.hostControl = {
@@ -254,7 +254,7 @@ async function makeSessionDailyRoute(sessionQuery) {
 		usdEnabled: true,
 		balance: { enabled: false }
 	});
-	const route = routes.find((candidate) => candidate.path === "/api/stats-decimal/getSessionDailyCost");
+	const route = routes.find((candidate) => candidate.path === "/api/usage-scope/getSessionDailyCost");
 	assert.ok(route, "Host registers the authenticated session daily-cost route");
 	return route;
 }
@@ -292,14 +292,14 @@ async function makeUsageScopesRoute(sessionQuery, subagents) {
 		usdEnabled: true,
 		balance: { enabled: false }
 	});
-	const route = routes.find((candidate) => candidate.path === "/api/stats-decimal/getUsageScopes");
+	const route = routes.find((candidate) => candidate.path === "/api/usage-scope/getUsageScopes");
 	assert.ok(route, "Host registers the authenticated usage scopes route");
 	return route;
 }
 
 function makeRpcRequest(route, body, endpoint = "getBalance", signal) {
 	const requestBody = typeof body === "string" ? body : JSON.stringify(body);
-	return route.fetch(new Request(`http://dsh.test/api/stats-decimal/${endpoint}`, {
+	return route.fetch(new Request(`http://dsh.test/api/usage-scope/${endpoint}`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: requestBody,
@@ -317,7 +317,7 @@ function deferred() {
 const VALID_BALANCE_RPC = {
 	type: "client-request",
 	rpcId: "rpc-balance-1",
-	method: "stats-decimal/getBalance",
+	method: "usage-scope/getBalance",
 	payload: { sessionId: "session-balance-test" }
 };
 
@@ -504,7 +504,7 @@ async function readUsageScopes(route, sessionId, timeZone = "Europe/Paris") {
 	const response = await makeRpcRequest(route, {
 		type: "client-request",
 		rpcId: `rpc-usage-scopes-${sessionId}`,
-		method: "stats-decimal/getUsageScopes",
+		method: "usage-scope/getUsageScopes",
 		payload: { force: true, timeZone, sessionId }
 	}, "getUsageScopes");
 	return (await response.json()).result.value;
@@ -514,7 +514,7 @@ async function readUsageScopesScoped(route, sessionId, scopes, force = true, tim
 	const response = await makeRpcRequest(route, {
 		type: "client-request",
 		rpcId: `rpc-usage-scopes-scoped-${sessionId}`,
-		method: "stats-decimal/getUsageScopes",
+		method: "usage-scope/getUsageScopes",
 		payload: { force, timeZone, sessionId, scopes }
 	}, "getUsageScopes");
 	return { status: response.status, value: response.status === 200 ? (await response.json()).result.value : null };
@@ -604,6 +604,39 @@ test("billingLedger counts own attempt/retry usage and excludes inherited histor
 	if (hasRealWireSchema) assert.deepEqual(projection.stateSchema.parse(state), state);
 });
 
+test("0.9.0 saved Session projection continues under the renamed plugin", async () => {
+	const fixture = JSON.parse(await readFile(new URL("./fixtures/session-0.9.0-projection.json", import.meta.url), "utf8"));
+	const previousTimeZone = process.env.TZ;
+	process.env.TZ = fixture.session.timeZone;
+	try {
+		const projection = await makeBillingProjection({
+			usdEnabled: true,
+			peakHours: [9, 10, 11, 14, 15, 16, 17]
+		});
+		const saved = fixture.session.savedProjection;
+		assert.equal(fixture.sourceRelease, "0.9.0");
+		assert.equal(fixture.session.timeZone, "Europe/Paris");
+		assert.equal(saved.key, projection.key);
+		assert.equal(saved.key, "billingLedger");
+		assert.equal(saved.stateVersion, projection.stateVersion);
+		assert.equal(saved.stateVersion, 8);
+
+		let rebuilt = projection.init(undefined, fixture.session.inheritedEventCount);
+		for (const event of fixture.session.events) rebuilt = projection.apply(rebuilt, event);
+		assert.equal(JSON.stringify(rebuilt), JSON.stringify(saved.state));
+
+		const continued = projection.apply(saved.state, fixture.session.nextEvent);
+		assert.equal(continued.usage.tokens.uncachedInput, saved.state.usage.tokens.uncachedInput + 400);
+		assert.equal(continued.usage.tokens.cacheRead, saved.state.usage.tokens.cacheRead + 100);
+		assert.equal(continued.usage.tokens.output, saved.state.usage.tokens.output + 25);
+		assert.ok(continued.cumulative.CNY > saved.state.cumulative.CNY);
+		assert.equal(projection.wire.view(continued).enabled, true);
+	} finally {
+		if (previousTimeZone === undefined) delete process.env.TZ;
+		else process.env.TZ = previousTimeZone;
+	}
+});
+
 test("billingLedger keeps attempt usage but reports unknown cost without a model", async () => {
 	const projection = await makeBillingProjection();
 	const eventTime = Date.now();
@@ -656,7 +689,7 @@ test("Local Today uses own attempt/retry usage and excludes inherited history", 
 	const response = await makeRpcRequest(route, {
 		type: "client-request",
 		rpcId: "rpc-local-today-fork",
-		method: "stats-decimal/getSessionDailyCost",
+		method: "usage-scope/getSessionDailyCost",
 		payload: { force: true, timeZone: "Europe/Paris", sessionId }
 	}, "getSessionDailyCost");
 	const body = await response.json();
@@ -694,7 +727,7 @@ test("Local Today counts an attempt-only Session created before the local date",
 	const response = await makeRpcRequest(route, {
 		type: "client-request",
 		rpcId: "rpc-local-today-attempt",
-		method: "stats-decimal/getSessionDailyCost",
+		method: "usage-scope/getSessionDailyCost",
 		payload: { force: true, timeZone: "Europe/Paris", sessionId }
 	}, "getSessionDailyCost");
 	const body = await response.json();
@@ -725,7 +758,7 @@ test("Local Today keeps usage but reports unknown cost when the attempt model is
 	const response = await makeRpcRequest(route, {
 		type: "client-request",
 		rpcId: "rpc-local-today-unknown-model",
-		method: "stats-decimal/getSessionDailyCost",
+		method: "usage-scope/getSessionDailyCost",
 		payload: { force: true, timeZone: "Europe/Paris", sessionId }
 	}, "getSessionDailyCost");
 	const body = await response.json();
@@ -767,7 +800,7 @@ test("Local Today reports unknown accounting for malformed usage", async () => {
 	const response = await makeRpcRequest(route, {
 		type: "client-request",
 		rpcId: "rpc-local-today-malformed",
-		method: "stats-decimal/getSessionDailyCost",
+		method: "usage-scope/getSessionDailyCost",
 		payload: { force: true, timeZone: "Europe/Paris", sessionId }
 	}, "getSessionDailyCost");
 	const body = await response.json();
@@ -800,7 +833,7 @@ test("Local Today ignores historical unknown pricing that contributes nothing to
 	const response = await makeRpcRequest(route, {
 		type: "client-request",
 		rpcId: "rpc-local-today-historical-unknown",
-		method: "stats-decimal/getSessionDailyCost",
+		method: "usage-scope/getSessionDailyCost",
 		payload: { force: true, timeZone: "Europe/Paris", sessionId }
 	}, "getSessionDailyCost");
 	const body = await response.json();
@@ -837,7 +870,7 @@ test("Local Today ignores an unknown Session with no usage today", async () => {
 	const response = await makeRpcRequest(route, {
 		type: "client-request",
 		rpcId: "rpc-local-today-unrelated-unknown",
-		method: "stats-decimal/getSessionDailyCost",
+		method: "usage-scope/getSessionDailyCost",
 		payload: { force: true, timeZone: "Europe/Paris", sessionId: todayId }
 	}, "getSessionDailyCost");
 	const body = await response.json();
@@ -868,7 +901,7 @@ test("Local Today resolves a complete replacement from an unpriced attempt to a 
 	const response = await makeRpcRequest(route, {
 		type: "client-request",
 		rpcId: "rpc-local-today-replacement",
-		method: "stats-decimal/getSessionDailyCost",
+		method: "usage-scope/getSessionDailyCost",
 		payload: { force: true, timeZone: "Europe/Paris", sessionId }
 	}, "getSessionDailyCost");
 	const body = await response.json();
@@ -899,7 +932,7 @@ test("an inherited unknown prefix does not contaminate Local Today", async () =>
 	const response = await makeRpcRequest(route, {
 		type: "client-request",
 		rpcId: "rpc-local-today-inherited-unknown",
-		method: "stats-decimal/getSessionDailyCost",
+		method: "usage-scope/getSessionDailyCost",
 		payload: { force: true, timeZone: "Europe/Paris", sessionId }
 	}, "getSessionDailyCost");
 	const body = await response.json();
@@ -929,7 +962,7 @@ test("Local Today does not count inherited-only fork history as observed usage",
 	const response = await makeRpcRequest(route, {
 		type: "client-request",
 		rpcId: "rpc-local-today-inherited-only",
-		method: "stats-decimal/getSessionDailyCost",
+		method: "usage-scope/getSessionDailyCost",
 		payload: { force: true, timeZone: "Europe/Paris", sessionId }
 	}, "getSessionDailyCost");
 	const body = await response.json();
@@ -1007,7 +1040,7 @@ test("usage scopes cache hit returns the prior result without rereading Sessions
 	const body = {
 		type: "client-request",
 		rpcId: "rpc-usage-cache-hit",
-		method: "stats-decimal/getUsageScopes",
+		method: "usage-scope/getUsageScopes",
 		payload: { force: false, timeZone: "Europe/Paris", sessionId: root.session.id }
 	};
 	const first = await (await makeRpcRequest(route, body, "getUsageScopes")).json();
@@ -1569,7 +1602,7 @@ test("official Beijing peak hours are the default", () => {
 
 test("balance remains outside the Session event log", () => {
 	assert.doesNotMatch(source, /session\.append\(/);
-	assert.doesNotMatch(source, /stats-decimal\/balance["'`],/);
+	assert.doesNotMatch(source, /usage-scope\/balance["'`],/);
 });
 
 test("balance change listeners are disposed with the owning plugin context", async () => {
@@ -3045,7 +3078,7 @@ test("session daily RPC reads its timezone and session ID from the Connection pa
 	const response = await makeRpcRequest(route, {
 		type: "client-request",
 		rpcId: "rpc-session-daily-1",
-		method: "stats-decimal/getSessionDailyCost",
+		method: "usage-scope/getSessionDailyCost",
 		payload: { force: true, timeZone: "Europe/Paris", sessionId }
 	}, "getSessionDailyCost");
 	const body = await response.json();

@@ -9,3 +9,4 @@ node_modules/
 # Local analysis and upgrade-investigation artifacts (downloaded/unpacked rc2 npm source and temporary npm cache).
 .upgrade-investigation/
 .npmcache/
+/.agent-workflow/

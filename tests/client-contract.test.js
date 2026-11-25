@@ -103,7 +103,7 @@ function installClientEvents(api, rpcCall) {
 }
 
 test("client preserves DSH native stats and registers a separate billing cell", () => {
-	assert.match(source, /id: "stats-decimal-billing"/);
+	assert.match(source, /id: "usage-scope-billing"/);
 	assert.doesNotMatch(source, /id: "stats"/);
 	assert.doesNotMatch(source, /priority: -1/);
 });
@@ -599,40 +599,40 @@ test("usage scopes parser preserves Host statuses and never converts unknown or 
 
 test("usage scopes amount presentation is status-aware and never fabricates zero", () => {
 	const { api } = loadBalanceTestApi();
-	const t = (key) => key === "statsDecimal.valueSeparator" ? " · " : key;
+	const t = (key) => key === "usageScope.valueSeparator" ? " · " : key;
 	assert.equal(api.zoneAmountText("ready", { CNY: 12.34, USD: 1.5 }, ["CNY", "USD"], t), "¥12.34 · $1.50");
 	assert.equal(api.zoneAmountText("partial", { CNY: 12.34, USD: 1.5 }, ["CNY"], t), "¥12.34");
-	assert.equal(api.zoneAmountText("unknown", { CNY: 12.34 }, ["CNY"], t), "statsDecimal.costUnknown");
-	assert.equal(api.zoneAmountText("unavailable", null, ["CNY"], t), "statsDecimal.status.unavailable");
-	assert.equal(api.zoneAmountText("loading", null, ["CNY"], t), "statsDecimal.status.loading");
-	assert.equal(api.zoneAmountText("ready", { CNY: null }, ["CNY"], t), "statsDecimal.dailyCostUnavailable");
+	assert.equal(api.zoneAmountText("unknown", { CNY: 12.34 }, ["CNY"], t), "usageScope.costUnknown");
+	assert.equal(api.zoneAmountText("unavailable", null, ["CNY"], t), "usageScope.status.unavailable");
+	assert.equal(api.zoneAmountText("loading", null, ["CNY"], t), "usageScope.status.loading");
+	assert.equal(api.zoneAmountText("ready", { CNY: null }, ["CNY"], t), "usageScope.dailyCostUnavailable");
 	assert.equal(api.formatCacheHit(0.12345), "12.34%");
 	assert.equal(api.formatCacheHit(null), null);
 });
 
 test("compact summaries use the first configured currency and never fabricate zero", () => {
 	const { api } = loadBalanceTestApi();
-	const t = (key) => key === "statsDecimal.compact.separator" ? " / " : key === "statsDecimal.valueSeparator" ? " · " : key;
+	const t = (key) => key === "usageScope.compact.separator" ? " / " : key === "usageScope.valueSeparator" ? " · " : key;
 	assert.equal(api.compactSingleText("ready", { USD: 1.25, CNY: 9.2 }, "USD", t), "$1.25");
 	assert.equal(api.compactPairText("ready", { USD: 1.25 }, { USD: 0.5 }, "USD", t), "$1.25 / $0.50");
 	assert.equal(api.compactSingleText("partial", { USD: 1.25 }, "USD", t), "$1.25");
-	assert.equal(api.compactSingleText("unknown", { USD: 1.25 }, "USD", t), "statsDecimal.compact.unknown");
-	assert.equal(api.compactSingleText("unavailable", { USD: 1.25 }, "USD", t), "statsDecimal.compact.unavailable");
-	assert.equal(api.compactSingleText("loading", null, "USD", t), "statsDecimal.compact.loading");
-	assert.equal(api.compactSingleText("disabled", null, "USD", t), "statsDecimal.compact.disabled");
-	assert.equal(api.compactSingleText("ready", { USD: 1.25 }, null, t), "statsDecimal.compact.unavailable");
-	assert.equal(api.compactSubagentsText({ hasDescendants: false }, "ready", "USD", t), "statsDecimal.compact.notUsed");
+	assert.equal(api.compactSingleText("unknown", { USD: 1.25 }, "USD", t), "usageScope.compact.unknown");
+	assert.equal(api.compactSingleText("unavailable", { USD: 1.25 }, "USD", t), "usageScope.compact.unavailable");
+	assert.equal(api.compactSingleText("loading", null, "USD", t), "usageScope.compact.loading");
+	assert.equal(api.compactSingleText("disabled", null, "USD", t), "usageScope.compact.disabled");
+	assert.equal(api.compactSingleText("ready", { USD: 1.25 }, null, t), "usageScope.compact.unavailable");
+	assert.equal(api.compactSubagentsText({ hasDescendants: false }, "ready", "USD", t), "usageScope.compact.notUsed");
 	assert.equal(api.compactSubagentsText({ hasDescendants: true, cumulative: { USD: 99 }, today: { USD: 99 }, subagentsAggregate: { cumulative: { USD: 1.25 }, today: { USD: 0.5 } } }, "ready", "USD", t), "$1.25 / $0.50");
-	assert.equal(api.compactSubagentsText({ hasDescendants: null, subagentsAggregate: { cumulative: { USD: 1.25 }, today: { USD: 0.5 } } }, "ready", "USD", t), "statsDecimal.compact.unknown");
-	assert.equal(api.compactSubagentsText({ hasDescendants: null, subagentsAggregate: { cumulative: { USD: 1.25 }, today: { USD: 0.5 } } }, "unknown", "USD", t), "statsDecimal.compact.unknown");
-	assert.equal(api.compactSubagentsAriaLabel({ hasDescendants: false }, "ready", "USD", t), "statsDecimal.compact.subagents: statsDecimal.compact.notUsed");
+	assert.equal(api.compactSubagentsText({ hasDescendants: null, subagentsAggregate: { cumulative: { USD: 1.25 }, today: { USD: 0.5 } } }, "ready", "USD", t), "usageScope.compact.unknown");
+	assert.equal(api.compactSubagentsText({ hasDescendants: null, subagentsAggregate: { cumulative: { USD: 1.25 }, today: { USD: 0.5 } } }, "unknown", "USD", t), "usageScope.compact.unknown");
+	assert.equal(api.compactSubagentsAriaLabel({ hasDescendants: false }, "ready", "USD", t), "usageScope.compact.subagents: usageScope.compact.notUsed");
 	assert.equal(api.cacheHitFromTokens({ uncachedInput: 1, cacheRead: 9, cacheWrite: 0 }), 0.9);
 	assert.equal(api.cacheHitFromTokens({ uncachedInput: 0, cacheRead: 0, cacheWrite: 0 }), null);
-	assert.match(source, /"statsDecimal\.compact\.subagents": "子智能体"/);
-	assert.match(source, /"statsDecimal\.scope\.subagents": "子智能体"/);
+	assert.match(source, /"usageScope\.compact\.subagents": "子智能体"/);
+	assert.match(source, /"usageScope\.scope\.subagents": "子智能体"/);
 	assert.equal(
 		api.compactAriaLabel("local", "ready", null, { USD: 1.25 }, "USD", t),
-		"statsDecimal.compact.local: statsDecimal.compact.aria.local"
+		"usageScope.compact.local: usageScope.compact.aria.local"
 	);
 	assert.equal(
 		api.zoneAmountText("ready", { CNY: 1.25, USD: 0.2 }, ["USD", "CNY"], t),
@@ -642,7 +642,7 @@ test("compact summaries use the first configured currency and never fabricate ze
 
 test("Subagents compact and aggregate values are non-overlapping with Session", () => {
 	const { api } = loadBalanceTestApi();
-	const t = (key) => key === "statsDecimal.compact.separator" ? " / " : key;
+	const t = (key) => key === "usageScope.compact.separator" ? " / " : key;
 	const parsed = api.parseUsageScopes({
 		date: "2026-11-08",
 		timeZone: "Europe/Paris",
@@ -690,10 +690,10 @@ test("Balance display status requires an actual numeric amount and agrees across
 	assert.equal(api.balanceDisplayStatus(true, false, { balances: { CNY: 8.5, USD: null }, provider: "deepseek-account" }, currencies), "ready");
 	assert.equal(api.firstAvailableBalanceCurrency(currencies, { CNY: null, USD: 3.2 }), "USD");
 	assert.equal(api.firstAvailableBalanceCurrency(currencies, { CNY: null, USD: null }), null);
-	assert.equal(api.compactSingleText("unavailable", { CNY: null, USD: null }, "CNY", (key) => key), "statsDecimal.compact.unavailable");
+	assert.equal(api.compactSingleText("unavailable", { CNY: null, USD: null }, "CNY", (key) => key), "usageScope.compact.unavailable");
 	assert.match(source, /const balanceStatus = balanceDisplayStatus\(balanceEnabled, balanceLoading, visibleBalance, currencies\)/);
-	assert.match(source, /detailCard\("balance", t\("statsDecimal\.scope\.balance"\), balanceStatus/);
-	assert.match(source, /visibleBalance\?\.provider \? t\("statsDecimal\.detail\.balanceSource"/);
+	assert.match(source, /detailCard\("balance", t\("usageScope\.scope\.balance"\), balanceStatus/);
+	assert.match(source, /visibleBalance\?\.provider \? t\("usageScope\.detail\.balanceSource"/);
 });
 
 test("usage scopes layout breakpoints are container thresholds, not viewport/sidebar state", () => {
@@ -704,11 +704,11 @@ test("usage scopes layout breakpoints are container thresholds, not viewport/sid
 	assert.equal(api.layoutModeForWidth(400), "medium");
 	assert.equal(api.layoutModeForWidth(399), "narrow");
 	assert.match(api.ZONE_CSS, /container-type:inline-size/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-responsive\{container-type:inline-size/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-inset\{[^}]*padding:0 calc\(var\(--dsh-composer-side-clearance\) \+ 16px\)/);
-	assert.doesNotMatch(api.ZONE_CSS, /\[data-stats-decimal-zone\]\{[^}]*container-type/);
-	assert.match(source, /className: "dsh-sd-responsive"/);
-	assert.match(source, /className: "dsh-sd-inset"/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-responsive\{container-type:inline-size/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-inset\{[^}]*padding:0 calc\(var\(--dsh-composer-side-clearance\) \+ 16px\)/);
+	assert.doesNotMatch(api.ZONE_CSS, /\[data-usage-scope-zone\]\{[^}]*container-type/);
+	assert.match(source, /className: "dsh-us-responsive"/);
+	assert.match(source, /className: "dsh-us-inset"/);
 	assert.match(api.ZONE_CSS, /@container \(min-width:400px\)/);
 	assert.match(api.ZONE_CSS, /grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
 	assert.doesNotMatch(api.ZONE_CSS, /grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
@@ -725,7 +725,7 @@ test("usage scopes layout breakpoints are container thresholds, not viewport/sid
 test("dock adapter orders the plugin after native items, not native content after the plugin", () => {
 	const { api } = loadBalanceTestApi();
 	assert.equal(api.ZONE_DOCK_ORDER, 1);
-	assert.match(api.ZONE_CSS, /\[data-stats-decimal-zone\]\{[^}]*order:1/);
+	assert.match(api.ZONE_CSS, /\[data-usage-scope-zone\]\{[^}]*order:1/);
 	assert.match(api.ZONE_CSS, /flex-wrap:wrap/);
 	assert.match(api.ZONE_CSS, /flex:1 1 100%/);
 	assert.doesNotMatch(source, /ContextMeter|A6Bq1a|21%|nth-child|nextElementSibling|previousElementSibling/);
@@ -917,13 +917,13 @@ test("a Local Today failure does not erase fast Session/Tree data", async () => 
 
 test("usage scopes compact Zone is on the accepted dock slot and removes the old private DOM layout", () => {
 	assert.match(source, /name: "conversation\.composer\.dock"/);
-	assert.match(source, /id: "stats-decimal-billing"/);
+	assert.match(source, /id: "usage-scope-billing"/);
 	assert.match(source, /order: 10/);
-	assert.match(source, /data-stats-decimal-zone/);
-	assert.match(source, /"data-plugin": "dsh-stats-decimal"/);
-	assert.match(source, /dsh-sd-pills/);
-	assert.doesNotMatch(source, /dsh-sd-grid|dsh-sd-header|dsh-sd-card|dsh-sd-period|dsh-sd-date/);
-	assert.match(source, /dsh-sd-detail/);
+	assert.match(source, /data-usage-scope-zone/);
+	assert.match(source, /"data-plugin": "dsh-usage-scope"/);
+	assert.match(source, /dsh-us-pills/);
+	assert.doesNotMatch(source, /dsh-us-grid|dsh-us-header|dsh-us-card|dsh-us-period|dsh-us-date/);
+	assert.match(source, /dsh-us-detail/);
 	assert.match(source, /role: "dialog"/);
 	assert.match(source, /Escape/);
 	assert.match(source, /pointerdown/);
@@ -932,51 +932,51 @@ test("usage scopes compact Zone is on the accepted dock slot and removes the old
 	assert.match(source, /aria-modal/);
 	assert.match(source, /triggerRef\.current\?\.focus\?\./);
 	assert.match(source, /panelRef\.current\?\.focus\?\./);
-	assert.match(source, /statsDecimal\.detail\.disclaimer/);
+	assert.match(source, /usageScope\.detail\.disclaimer/);
 	assert.doesNotMatch(source, /data-slot="conversation\.composer\.dock"/);
-	assert.doesNotMatch(source, /statsDecimal\.currency|currencyLedgerSegment\(/);
+	assert.doesNotMatch(source, /usageScope\.currency|currencyLedgerSegment\(/);
 });
 
 test("usage scopes uses only the aggregate Host read model and the existing balance source", () => {
-	assert.match(source, /stats-decimal\/getUsageScopes/);
-	assert.match(source, /callGetUsageScopes\(\s*"\/api",\s*"stats-decimal\/getUsageScopes"/s);
+	assert.match(source, /usage-scope\/getUsageScopes/);
+	assert.match(source, /callGetUsageScopes\(\s*"\/api",\s*"usage-scope\/getUsageScopes"/s);
 	assert.match(source, /usageScopesSnapshot/);
 	assert.match(source, /generatedAt/);
-	assert.match(source, /stats-decimal\/getBalance/);
+	assert.match(source, /usage-scope\/getBalance/);
 	assert.doesNotMatch(source, /listDescendants|parentSession|childId/);
 	assert.match(source, /usageScopesEntries\.get\(sessionId\) !== entry/);
 	assert.match(source, /usageSnapshotMatchesSession/);
 	assert.match(source, /usageSnapshot\?\.sessionId === sessionId/);
-	assert.match(source, /statsDecimal\.detail\.transportError/);
-	assert.match(source, /statsDecimal\.detail\.period/);
+	assert.match(source, /usageScope\.detail\.transportError/);
+	assert.match(source, /usageScope\.detail\.period/);
 	assert.match(source, /const localCompact = compactSingleText\(localStatus, localScope\?\.today/);
 });
 
 test("dense detail uses a two-column wide layout with compact token grids and no-descendant suppression", () => {
 	const { api } = loadBalanceTestApi();
-	assert.match(api.ZONE_CSS, /\.dsh-sd-detail\{[^}]*width:min\(600px/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-detail\{[^}]*width:min\(600px/);
 	assert.doesNotMatch(api.ZONE_CSS, /width:min\(620px/);
 	assert.doesNotMatch(api.ZONE_CSS, /width:min\(820px/);
 	assert.doesNotMatch(api.ZONE_CSS, /width:min\(820px/);
-	assert.match(api.ZONE_CSS, /@container \(min-width:520px\)\{\.dsh-sd-detail-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}\}/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-token-list\{[^}]*display:grid/);
-	assert.doesNotMatch(api.ZONE_CSS, /\.dsh-sd-token-grid/);
+	assert.match(api.ZONE_CSS, /@container \(min-width:520px\)\{\.dsh-us-detail-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}\}/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-token-list\{[^}]*display:grid/);
+	assert.doesNotMatch(api.ZONE_CSS, /\.dsh-us-token-grid/);
 	assert.match(source, /treeScope\?\.subagentsAggregate/);
-	assert.match(source, /className: "dsh-sd-detail-grid"/);
-	assert.match(source, /className: "dsh-sd-token-list"/);
+	assert.match(source, /className: "dsh-us-detail-grid"/);
+	assert.match(source, /className: "dsh-us-token-list"/);
 	assert.match(source, /const detailCard =/);
 	assert.match(source, /treeHasDescendants === false/);
-	assert.match(source, /statsDecimal\.detail\.noDescendants/);
+	assert.match(source, /usageScope\.detail\.noDescendants/);
 	assert.match(source, /sessionStatus === "ready" \? \[\]/);
 	assert.match(source, /treeStatus === "ready" \? \[\]/);
 	assert.match(source, /function compactSubagentsAriaLabel/);
 	assert.match(source, /treeScope\?\.hasDescendants === false/);
-	assert.match(source, /statsDecimal\.compact\.notUsed/);
-	assert.match(source, /statsDecimal\.detail\.treeTotal/);
+	assert.match(source, /usageScope\.compact\.notUsed/);
+	assert.match(source, /usageScope\.detail\.treeTotal/);
 	assert.match(source, /const subagentsCard =/);
-	assert.match(source, /detailCard\("subagents", t\("statsDecimal\.scope\.subagents"\), treeStatus, \[\], t\("statsDecimal\.detail\.noDescendants"\), null\)/);
-	assert.match(source, /detailCard\("subagents", t\("statsDecimal\.scope\.subagents"\), treeStatus, \[\], t\("statsDecimal\.detail\.subagentsMembershipUnknown"\), null\)/);
-	assert.match(source, /detailCard\("subagents", t\("statsDecimal\.scope\.subagents"\), treeStatus, subagentsDetailRows, treeNote, subagentsScope\?\.tokens, subagentsScope\?\.reasoningReported\)/);
+	assert.match(source, /detailCard\("subagents", t\("usageScope\.scope\.subagents"\), treeStatus, \[\], t\("usageScope\.detail\.noDescendants"\), null\)/);
+	assert.match(source, /detailCard\("subagents", t\("usageScope\.scope\.subagents"\), treeStatus, \[\], t\("usageScope\.detail\.subagentsMembershipUnknown"\), null\)/);
+	assert.match(source, /detailCard\("subagents", t\("usageScope\.scope\.subagents"\), treeStatus, subagentsDetailRows, treeNote, subagentsScope\?\.tokens, subagentsScope\?\.reasoningReported\)/);
 	assert.match(source, /const treeTotal = treeHasDescendants === true/);
 	assert.doesNotMatch(source, /treeScope\?\.coordinatorDirect/);
 	assert.doesNotMatch(source, /detailCard\("subagents".*treeScope\?\.tokens/);
@@ -990,18 +990,18 @@ test("usage scopes detail exposes Subagents aggregate values only in the detail 
 	assert.ok(compactSection >= 0);
 	assert.ok(detailSection > compactSection);
 	const compactSlice = source.slice(compactSection, detailSection);
-	assert.doesNotMatch(compactSlice, /Coordinator Direct|Subagents Aggregate|statsDecimal\.token\.|cacheHit|sessionCount|detail\.coverage/);
+	assert.doesNotMatch(compactSlice, /Coordinator Direct|Subagents Aggregate|usageScope\.token\.|cacheHit|sessionCount|detail\.coverage/);
 	assert.match(source, /const subagentsScope = treeScope\?\.subagentsAggregate/);
 	assert.match(source, /subagentsScope\?\.tokens/);
-	assert.match(source, /statsDecimal\.scope\.subagents/);
-	assert.match(source, /statsDecimal\.token\.reasoning/);
+	assert.match(source, /usageScope\.scope\.subagents/);
+	assert.match(source, /usageScope\.token\.reasoning/);
 	assert.match(source, /const localNote =/);
-	assert.match(source, /detailCard\("local", t\("statsDecimal\.scope\.local"\), localStatus, localDetailRows, localNote, localScope\?\.tokens, localScope\?\.reasoningReported\)/);
+	assert.match(source, /detailCard\("local", t\("usageScope\.scope\.local"\), localStatus, localDetailRows, localNote, localScope\?\.tokens, localScope\?\.reasoningReported\)/);
 	assert.match(source, /const sessionNote =/);
 	const balanceStart = source.indexOf("const balanceCompact =");
 	const balanceEnd = source.indexOf("const compactPill =");
 	assert.ok(balanceStart >= 0 && balanceEnd > balanceStart);
-	assert.doesNotMatch(source.slice(balanceStart, balanceEnd), /statsDecimal\.label\.(cumulative|today)/);
+	assert.doesNotMatch(source.slice(balanceStart, balanceEnd), /usageScope\.label\.(cumulative|today)/);
 });
 
 test("compact Zone renders four scopes with status-aware values and no detail-only concepts", () => {
@@ -1075,7 +1075,7 @@ test("compact Zone renders four scopes with status-aware values and no detail-on
 				}
 				: { next: null, lastUsed: null };
 		},
-		t: (key) => key === "statsDecimal.compact.separator" ? " / " : key,
+		t: (key) => key === "usageScope.compact.separator" ? " / " : key,
 		sessionId: "zone-preview-session"
 	});
 	const text = (node) => {
@@ -1109,26 +1109,26 @@ test("compact Zone renders four scopes with status-aware values and no detail-on
 	assert.equal(typeof trigger.props.onClick, "function");
 	assert.equal(typeof trigger.props.onKeyDown, "function");
 	assert.equal(typeof trigger.props["aria-label"], "string");
-	assert.match(rendered, /statsDecimal\.compact\.session/);
-	assert.match(rendered, /statsDecimal\.compact\.subagents/);
-	assert.match(rendered, /statsDecimal\.compact\.local/);
-	assert.match(rendered, /statsDecimal\.compact\.balance/);
+	assert.match(rendered, /usageScope\.compact\.session/);
+	assert.match(rendered, /usageScope\.compact\.subagents/);
+	assert.match(rendered, /usageScope\.compact\.local/);
+	assert.match(rendered, /usageScope\.compact\.balance/);
 	assert.match(rendered, /\$1\.25 \/ \$0\.50/);
-	assert.match(rendered, /statsDecimal\.compact\.partial/);
-	assert.match(rendered, /statsDecimal\.compact\.unknown/);
-	assert.match(rendered, /statsDecimal\.compact\.disabled/);
+	assert.match(rendered, /usageScope\.compact\.partial/);
+	assert.match(rendered, /usageScope\.compact\.unknown/);
+	assert.match(rendered, /usageScope\.compact\.disabled/);
 	assert.doesNotMatch(rendered, /¥1\.25/);
 	assert.doesNotMatch(rendered, /¥9\.22/);
-	assert.doesNotMatch(rendered, /statsDecimal\.label\.(cumulative|today)/);
+	assert.doesNotMatch(rendered, /usageScope\.label\.(cumulative|today)/);
 	assert.doesNotMatch(rendered, /2026-11-08/);
-	assert.match(rendered, /statsDecimal\.periodWeekendOffPeak/);
+	assert.match(rendered, /usageScope\.periodWeekendOffPeak/);
 	assert.doesNotMatch(rendered, /Europe\/Paris/);
-	assert.doesNotMatch(rendered, /statsDecimal\.detail\.disclaimer/);
-	assert.doesNotMatch(rendered, /statsDecimal\.zone\.estimated/);
-	assert.doesNotMatch(rendered, /statsDecimal\.label\.direct/);
-	assert.doesNotMatch(rendered, /statsDecimal\.label\.subagents/);
-	assert.doesNotMatch(rendered, /statsDecimal\.detail\.tokens/);
-	assert.doesNotMatch(rendered, /statsDecimal\.detail\.diagnostics/);
+	assert.doesNotMatch(rendered, /usageScope\.detail\.disclaimer/);
+	assert.doesNotMatch(rendered, /usageScope\.zone\.estimated/);
+	assert.doesNotMatch(rendered, /usageScope\.label\.direct/);
+	assert.doesNotMatch(rendered, /usageScope\.label\.subagents/);
+	assert.doesNotMatch(rendered, /usageScope\.detail\.tokens/);
+	assert.doesNotMatch(rendered, /usageScope\.detail\.diagnostics/);
 	assert.doesNotMatch(rendered, /zone-preview-session/);
 	assert.doesNotMatch(rendered, /source/);
 });
@@ -1151,11 +1151,11 @@ test("token rows stay sequential and distinguish unreported reasoning from a rep
 	const absent = api.zoneTokenRows(tokens, false, (key) => key);
 	const unknown = api.zoneTokenRows(tokens, null, (key) => key);
 	assert.equal(JSON.stringify(labels(reported)), JSON.stringify([
-		"statsDecimal.token.in",
-		"statsDecimal.token.cacheRead",
-		"statsDecimal.token.cacheWrite",
-		"statsDecimal.token.output",
-		"statsDecimal.token.reason"
+		"usageScope.token.in",
+		"usageScope.token.cacheRead",
+		"usageScope.token.cacheWrite",
+		"usageScope.token.output",
+		"usageScope.token.reason"
 	]));
 	assert.equal(reported[0][1], "2,214,866");
 	assert.equal(reported[1][1], "252,979,328");
@@ -1168,37 +1168,37 @@ test("token rows stay sequential and distinguish unreported reasoning from a rep
 
 test("detail density uses compact label/value grids and a permanent pricing-band pill", () => {
 	const { api } = loadBalanceTestApi();
-	assert.match(api.ZONE_CSS, /\.dsh-sd-detail-rows\{[^}]*grid-template-columns:minmax\(0,1fr\) auto/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-detail-row\{display:contents\}/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-detail-label\{[^}]*justify-self:start/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-detail-value\{[^}]*text-align:right[^}]*justify-self:end/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-token-list\{[^}]*grid-template-columns:minmax\(0,1fr\) auto/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-token-item\{display:contents\}/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-token-label\{[^}]*justify-self:start/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-token-value\{[^}]*text-align:right[^}]*justify-self:end/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-detail-label\{[^}]*min-width:0/);
-	assert.doesNotMatch(api.ZONE_CSS, /\.dsh-sd-detail-card-title\{[^}]*text-align:center/);
-	assert.doesNotMatch(api.ZONE_CSS, /\.dsh-sd-token-grid/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-band-row\{[^}]*justify-content:center/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-band-row \.dsh-sd-pill-period\{flex:0 1 auto\}/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-detail-grid\{[^}]*gap:7px 20px/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-pills\{[^}]*gap:4px 10px/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-pill\{[^}]*grid-template-columns:minmax\(0,1fr\) auto/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-pill-label\{[^}]*justify-self:start/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-pill-value-group\{[^}]*justify-self:end/);
-	assert.match(api.ZONE_CSS, /\.dsh-sd-pill-value\{[^}]*text-align:right/);
-	assert.match(source, /className: "dsh-sd-pill-value-group"/);
-	assert.match(source, /status === "partial" \? h\("span", \{ className: "dsh-sd-partial"/);
-	assert.match(source, /className: "dsh-sd-pill dsh-sd-pill-period"/);
-	assert.match(source, /h\("div", \{ className: "dsh-sd-band-row" \}, pricingPill\)/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-detail-rows\{[^}]*grid-template-columns:minmax\(0,1fr\) auto/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-detail-row\{display:contents\}/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-detail-label\{[^}]*justify-self:start/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-detail-value\{[^}]*text-align:right[^}]*justify-self:end/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-token-list\{[^}]*grid-template-columns:minmax\(0,1fr\) auto/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-token-item\{display:contents\}/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-token-label\{[^}]*justify-self:start/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-token-value\{[^}]*text-align:right[^}]*justify-self:end/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-detail-label\{[^}]*min-width:0/);
+	assert.doesNotMatch(api.ZONE_CSS, /\.dsh-us-detail-card-title\{[^}]*text-align:center/);
+	assert.doesNotMatch(api.ZONE_CSS, /\.dsh-us-token-grid/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-band-row\{[^}]*justify-content:center/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-band-row \.dsh-us-pill-period\{flex:0 1 auto\}/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-detail-grid\{[^}]*gap:7px 20px/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-pills\{[^}]*gap:4px 10px/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-pill\{[^}]*grid-template-columns:minmax\(0,1fr\) auto/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-pill-label\{[^}]*justify-self:start/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-pill-value-group\{[^}]*justify-self:end/);
+	assert.match(api.ZONE_CSS, /\.dsh-us-pill-value\{[^}]*text-align:right/);
+	assert.match(source, /className: "dsh-us-pill-value-group"/);
+	assert.match(source, /status === "partial" \? h\("span", \{ className: "dsh-us-partial"/);
+	assert.match(source, /className: "dsh-us-pill dsh-us-pill-period"/);
+	assert.match(source, /h\("div", \{ className: "dsh-us-band-row" \}, pricingPill\)/);
 	assert.match(source, /const compactPills = \[\s*compactPill\("session"/);
 	assert.match(source, /data-scope": "period"/);
 	assert.doesNotMatch(source, /const compactPills = \[\s*pricingPill,/);
-	assert.match(source, /className: "dsh-sd-detail-rows"/);
-	assert.match(source, /rows.length > 0 \? h\("div", \{ className: "dsh-sd-detail-rows"/);
-	assert.match(source, /className: "dsh-sd-token-list"/);
+	assert.match(source, /className: "dsh-us-detail-rows"/);
+	assert.match(source, /rows.length > 0 \? h\("div", \{ className: "dsh-us-detail-rows"/);
+	assert.match(source, /className: "dsh-us-token-list"/);
 	assert.match(source, /detailCard\("balance"/);
-	assert.doesNotMatch(source, /className: "dsh-sd-token-grid"/);
+	assert.doesNotMatch(source, /className: "dsh-us-token-grid"/);
 });
 
 test("usage scopes parser preserves reasoning presence metadata", () => {

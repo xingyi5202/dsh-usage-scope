@@ -4,6 +4,17 @@ This file records user-visible changes. For development context and technical de
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.10.0] - 2026-11-25
+
+### Changed
+
+- Rename the installable package and project to `dsh-usage-scope`, with matching `usage-scope` Host, Loader, RPC, DOM, and CSS identities and `usageScope` locale keys. Existing public configuration fields/defaults and the `billingLedger` projection key/state version `8` remain unchanged.
+- Add upgrade instructions for existing Desktop Git and local-directory installations that preserve the profile's configuration and bundle ordering.
+- Keep installation instructions based on the current GitHub Code HTTPS URL so a repository rename does not leave a stale URL in documentation.
+- Document the Owner-led maintenance policy, MIT fork rights, and the absence of external change submissions or support commitments.
+
 ## [0.9.0] - 2026-11-09
 
 Current maintained usage and documentation target DSH Desktop.

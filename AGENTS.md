@@ -11,9 +11,15 @@ Read `README.md`, `DEVELOPMENT.md`, and `CHANGELOG.md` in full before modifying 
 
 ## Repository Git identity and local work area
 
-- Use this repository's project-specific Safe Public Git identity: `dsh-stats-decimal <dsh-stats-decimal@example.invalid>`. Do not change global Git identity.
-- `.work/` is entirely transient local workspace and is ignored in full. Do not track files there.
+- Use this repository's project-specific Safe Public Git identity: `dsh-usage-scope <dsh-usage-scope@example.invalid>`. Do not change global Git identity.
+- `.work/` is ignored local working space; do not track files there. Apply pinned SEG evidence-retention requirements before disposing of evidence in it; ignore status and age do not authorize disposal.
 - `.githooks/` contains maintained and tracked repository safety tools. Enable the identity-check hook locally with `git config --local core.hooksPath .githooks`.
+- Fresh-clone identity, text, and signing setup/readback is documented in `DEVELOPMENT.md`. Use repository-local settings only; do not change global configuration or override an intentional signing policy.
+
+## Shared governance routing
+
+- Follow `GOVERNANCE-ADOPTION.md` and its exact pinned SEG source for shared-governance adoption, migration, and closure. Do not infer an upgrade from a newer version or moving branch.
+- `GOVERNANCE-CANDIDATES.md` records non-authoritative lessons only; it is not accepted policy. Include the required Governance Reflection in bounded-work handoffs, and leave acceptance to Architecture.
 
 ## Invariants
 

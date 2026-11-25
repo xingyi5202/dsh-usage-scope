@@ -45,7 +45,7 @@ export async function fetchSource(url) {
 	const timer = setTimeout(() => controller.abort(), 20_000);
 	try {
 		const response = await fetch(url, {
-			headers: { "user-agent": "dsh-stats-decimal-upstream-check" },
+			headers: { "user-agent": "dsh-usage-scope-upstream-check" },
 			signal: controller.signal
 		});
 		if (!response.ok) throw new Error(url + ": " + response.status + " " + response.statusText);
