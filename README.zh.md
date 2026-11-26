@@ -6,7 +6,7 @@
 
 [English](README.md) | 中文
 
-> 本文件是与插件版本 `0.10.0` 对应的中文理解快照。发生冲突时，以英文版 `README.md` 为准；快照版本和同步状态见[本地化清单](docs/localization-manifest.json)。
+> 本文件是与插件版本 `0.10.1` 对应的中文理解快照。发生冲突时，以英文版 `README.md` 为准；快照版本和同步状态见[本地化清单](docs/localization-manifest.json)。
 
 这是一个运行于 DeepSeek Harness Desktop 应用的 Cordis 插件。它保留 DSH 原生可展开会话统计，并增加 provider 计费的 Session 与子智能体费用、余额和当前计价时段。费用由 Host 根据 Session 事件计算。余额通过 Host 侧 RPC 查询，API Key 不会进入 renderer 或 Session 日志。
 
@@ -198,7 +198,7 @@ overridePricing:
 ## 注意事项与许可证
 
 - “今日”金额（会话和本地今日）均按当前 Desktop renderer 的 IANA 日历日期统计。会话 scope 只覆盖打开的 Session；本地今日覆盖当前 DSH Desktop profile 中 `sessionQuery` 可读取的所有会话。两者读取实时和已持久化日志；不可读历史或查询服务缺失会使相应 scope 显示不可用。本地今日包含子代理 Session，并排除 fork 继承的事件。两者都是本地日志估算，不是官方账户账单；峰谷计价和时段标签仍按北京时间。
-- 费用仅根据模型 token 用量和价格表估算，不包含 Search/Fetch 请求费用。直接调用 Search 或 Fetch API 时，每 1,000 次成功请求各为 ¥5 / $0.75；DeepSeek Harness、Claude Code 和 Codex 的服务端 Search/Fetch 调用目前免费，官方公告称自北京时间 2026-11-01 00:00（UTC+8）起计费。本插件无法从 Session 日志统计可计费的 Search/Fetch 请求。详见[价格历史档案](docs/PRICING_HISTORY.md)。最终金额以 DeepSeek 官方账单为准。
+- 费用仅根据模型 token 用量和价格表估算。直接调用 Search 或 Fetch API 时，每 1,000 次成功请求各为 ¥5 / $0.75。服务端 Search/Fetch 工具的独立调用费用自北京时间 2026-11-01 00:00 起收取，并于 2026-11-18 12:00 结束；此后工具结果按模型 token 用量计费。本插件无法从 Session 日志统计直接 Search/Fetch API 请求。详见[价格历史档案](docs/PRICING_HISTORY.md)。最终金额以 DeepSeek 官方账单为准。
 - 余额是独立的官方 API 数据。模型价格未知不会隐藏或改变 DeepSeek 返回的余额。
 - 本项目以项目所有者（Owner）的兴趣和日常工作为优先，也作为可公开复用的起点。任何人都可以依据 [MIT License](LICENSE) 使用、修改和分叉；独立分叉由各自维护者管理。上游仅由 Owner 及其明确授权的代理维护。本项目不接受外部变更提交，也不承诺满足第三方需求、持续维护、提供支持或回复。
 - 这是一个独立项目，与 DeepSeek、DeepSeek Harness 或 OpenAI 没有隶属、合作或背书关系。部分实现和文档使用了 AI 辅助。

@@ -10,9 +10,9 @@ const [packageJson, host, client, bundle] = await Promise.all([
 	read("../cordis.patch.yml")
 ]);
 
-test("package, Host, client, and bundle use the 0.10.0 identity", () => {
+test("package, Host, client, and bundle use the 0.10.1 identity", () => {
 	assert.equal(packageJson.name, "dsh-usage-scope");
-	assert.equal(packageJson.version, "0.10.0");
+	assert.equal(packageJson.version, "0.10.1");
 	assert.match(host, /export const name = "usage-scope"/);
 	assert.match(client, /id: "dsh-usage-scope"/);
 	assert.match(client, /const NS = "usage-scope"/);

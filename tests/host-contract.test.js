@@ -6,6 +6,7 @@ import { holidaySpansForClient } from "../lib/billing-calendar/index.js";
 import { bandForTime, costOf, localDayStart, mergePricing } from "../lib/pricing.js";
 
 const source = await readFile(new URL("../lib/index.js", import.meta.url), "utf8");
+const DOCUMENTED_PEAK_HOURS = Object.freeze([9, 10, 11, 14, 15, 16, 17]);
 
 function makeSchemaStub() {
 	return {
@@ -252,6 +253,7 @@ async function makeSessionDailyRoute(sessionQuery) {
 		enableCost: true,
 		cnyEnabled: true,
 		usdEnabled: true,
+		peakHours: DOCUMENTED_PEAK_HOURS,
 		balance: { enabled: false }
 	});
 	const route = routes.find((candidate) => candidate.path === "/api/usage-scope/getSessionDailyCost");
@@ -290,6 +292,7 @@ async function makeUsageScopesRoute(sessionQuery, subagents) {
 		enableCost: true,
 		cnyEnabled: true,
 		usdEnabled: true,
+		peakHours: DOCUMENTED_PEAK_HOURS,
 		balance: { enabled: false }
 	});
 	const route = routes.find((candidate) => candidate.path === "/api/usage-scope/getUsageScopes");

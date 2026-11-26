@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-11-26
+
+### Changed
+
+- Repair the upstream pricing checker to read current Search/Fetch fees and server-side policy from DeepSeek's bilingual Markdown pricing sources, preserving the November 1 historical start separately from the November 18 end of per-tool charges.
+- Refresh the official-source baseline and clarify that direct API requests remain priced per success while server-side tool results are billed as model-token usage.
+
 ## [0.10.0] - 2026-11-25
 
 ### Changed

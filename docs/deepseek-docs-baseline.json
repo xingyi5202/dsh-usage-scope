@@ -1,19 +1,19 @@
 {
-  "schemaVersion": 2,
-  "checkedAt": "2026-10-17T14:54:32.075Z",
+  "schemaVersion": 3,
+  "checkedAt": "2026-11-26T02:59:33.224Z",
   "roots": {
     "zhCN": "https://api-docs.deepseek.com/zh-cn/",
     "en": "https://api-docs.deepseek.com/"
   },
   "queryLocale": "en",
   "newsSeeds": {
-    "zhCN": "https://api-docs.deepseek.com/zh-cn/news/news261017/",
-    "en": "https://api-docs.deepseek.com/news/news261017/"
+    "zhCN": "https://api-docs.deepseek.com/zh-cn/news/news261113/",
+    "en": "https://api-docs.deepseek.com/news/news261113/"
   },
   "sources": {
     "newsDirectory": {
-      "en": "https://api-docs.deepseek.com/news/news261017/",
-      "zhCN": "https://api-docs.deepseek.com/zh-cn/news/news261017/"
+      "en": "https://api-docs.deepseek.com/news/news261113/",
+      "zhCN": "https://api-docs.deepseek.com/zh-cn/news/news261113/"
     },
     "updates": "https://api-docs.deepseek.com/updates/",
     "tokenPricing": {
@@ -21,13 +21,15 @@
       "zhCN": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/"
     },
     "searchFetchPricing": {
-      "en": "https://api-docs.deepseek.com/quick_start/pricing/",
-      "zhCN": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
-      "enGuide": "https://api-docs.deepseek.com/guides/search/",
-      "zhGuide": "https://api-docs.deepseek.com/zh-cn/guides/search/"
+      "enPricingMarkdown": "https://api-docs.deepseek.com/quick_start/pricing.md",
+      "zhPricingMarkdown": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing.md"
     }
   },
   "news": [
+    {
+      "path": "/news/news261113",
+      "titleEn": "DeepSeek Full-Suite App API Release 2026/11/13"
+    },
     {
       "path": "/news/news261017",
       "titleEn": "DeepSeek-V4.1-Flash-1017 Release 2026/10/17"
@@ -106,6 +108,10 @@
     }
   ],
   "updates": [
+    {
+      "date": "2026-11-13",
+      "title": "Releasing the full suite of application APIs"
+    },
     {
       "date": "2026-10-17",
       "title": "Opening up the in-house search API"
@@ -286,12 +292,13 @@
         "usd": 0.75
       }
     },
-    "dshServerSideToolsBillableFrom": "2026-11-01T00:00:00+08:00",
+    "serverSideTools": {
+      "policyDirection": "per-tool-charge-ends",
+      "policyEffectiveAt": "2026-11-18T12:00:00+08:00"
+    },
     "sources": {
-      "enPricing": "https://api-docs.deepseek.com/quick_start/pricing/",
-      "zhPricing": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
-      "enGuide": "https://api-docs.deepseek.com/guides/search/",
-      "zhGuide": "https://api-docs.deepseek.com/zh-cn/guides/search/"
+      "enPricingMarkdown": "https://api-docs.deepseek.com/quick_start/pricing.md",
+      "zhPricingMarkdown": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing.md"
     }
   },
   "sidebar": [
@@ -300,19 +307,19 @@
       "title": "Your First API Call"
     },
     {
-      "href": "/quick_start/pricing",
+      "href": "/quick_start/pricing/",
       "title": "Models & Pricing"
     },
     {
-      "href": "/quick_start/token_usage",
+      "href": "/quick_start/token_usage/",
       "title": "Token & Token Usage"
     },
     {
-      "href": "/quick_start/rate_limit",
+      "href": "/quick_start/rate_limit/",
       "title": "Rate Limit & Isolation"
     },
     {
-      "href": "/quick_start/error_codes",
+      "href": "/quick_start/error_codes/",
       "title": "Error Codes"
     },
     {
@@ -320,35 +327,35 @@
       "title": "DeepSeek Harness"
     },
     {
-      "href": "/quick_start/agent_integrations/claude_code",
+      "href": "/quick_start/agent_integrations/claude_code/",
       "title": "Claude Code"
     },
     {
-      "href": "/quick_start/agent_integrations/codex",
+      "href": "/quick_start/agent_integrations/codex/",
       "title": "Codex"
     },
     {
-      "href": "/quick_start/agent_integrations/opencode",
+      "href": "/quick_start/agent_integrations/opencode/",
       "title": "OpenCode"
     },
     {
-      "href": "/quick_start/agent_integrations/openclaw",
+      "href": "/quick_start/agent_integrations/openclaw/",
       "title": "OpenClaw"
     },
     {
-      "href": "/quick_start/agent_integrations/hermes",
+      "href": "/quick_start/agent_integrations/hermes/",
       "title": "Hermes"
     },
     {
-      "href": "/quick_start/agent_integrations/reasonix",
+      "href": "/quick_start/agent_integrations/reasonix/",
       "title": "Reasonix"
     },
     {
-      "href": "/quick_start/agent_integrations/workbuddy",
+      "href": "/quick_start/agent_integrations/workbuddy/",
       "title": "WorkBuddy/CodeBuddy"
     },
     {
-      "href": "/quick_start/agent_integrations/qoder",
+      "href": "/quick_start/agent_integrations/qoder/",
       "title": "Qoder"
     },
     {
@@ -356,79 +363,83 @@
       "title": "Contribute Your Agent Integrations"
     },
     {
-      "href": "/news/news261017",
+      "href": "/news/news261113/",
+      "title": "DeepSeek Full-Suite App API Release 2026/11/13"
+    },
+    {
+      "href": "/news/news261017/",
       "title": "DeepSeek-V4.1-Flash-1017 Release 2026/10/17"
     },
     {
-      "href": "/news/news260910",
+      "href": "/news/news260910/",
       "title": "DeepSeek-V4.1-Flash Release 2026/09/10"
     },
     {
-      "href": "/news/news260821",
+      "href": "/news/news260821/",
       "title": "DeepSeek-V4-Flash-Vision-Exp Release 2026/08/21"
     },
     {
-      "href": "/news/news260813",
+      "href": "/news/news260813/",
       "title": "DeepSeek-V4-Pro GA Release 2026/08/13"
     },
     {
-      "href": "/news/news260424",
+      "href": "/news/news260424/",
       "title": "DeepSeek-V4 Preview Release 2026/04/24"
     },
     {
-      "href": "/news/news251201",
+      "href": "/news/news251201/",
       "title": "DeepSeek-V3.2 Release 2025/12/01"
     },
     {
-      "href": "/news/news250929",
+      "href": "/news/news250929/",
       "title": "DeepSeek-V3.2-Exp Release 2025/09/29"
     },
     {
-      "href": "/news/news250922",
+      "href": "/news/news250922/",
       "title": "DeepSeek V3.1 Update 2025/09/22"
     },
     {
-      "href": "/news/news250821",
+      "href": "/news/news250821/",
       "title": "DeepSeek V3.1 Release 2025/08/21"
     },
     {
-      "href": "/news/news250528",
+      "href": "/news/news250528/",
       "title": "DeepSeek-R1-0528 Release 2025/05/28"
     },
     {
-      "href": "/news/news250325",
+      "href": "/news/news250325/",
       "title": "DeepSeek-V3-0324 Release 2025/03/25"
     },
     {
-      "href": "/news/news250120",
+      "href": "/news/news250120/",
       "title": "DeepSeek-R1 Release 2025/01/20"
     },
     {
-      "href": "/news/news250115",
+      "href": "/news/news250115/",
       "title": "DeepSeek APP 2025/01/15"
     },
     {
-      "href": "/news/news1226",
+      "href": "/news/news1226/",
       "title": "Introducing DeepSeek-V3 2024/12/26"
     },
     {
-      "href": "/news/news1210",
+      "href": "/news/news1210/",
       "title": "DeepSeek-V2.5-1210 Release 2024/12/10"
     },
     {
-      "href": "/news/news1120",
+      "href": "/news/news1120/",
       "title": "DeepSeek-R1-Lite Release 2024/11/20"
     },
     {
-      "href": "/news/news0905",
+      "href": "/news/news0905/",
       "title": "DeepSeek-V2.5 Release 2024/09/05"
     },
     {
-      "href": "/news/news0802",
+      "href": "/news/news0802/",
       "title": "Context Caching is Available 2024/08/02"
     },
     {
-      "href": "/news/news0725",
+      "href": "/news/news0725/",
       "title": "New API Features 2024/07/25"
     }
   ]

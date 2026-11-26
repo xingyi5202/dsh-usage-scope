@@ -6,6 +6,8 @@ const fixtureByUrl = new Map([
 	["https://api-docs.deepseek.com/", "en-home.html"],
 	["https://api-docs.deepseek.com/quick_start/pricing/", "en-pricing.html"],
 	["https://api-docs.deepseek.com/zh-cn/quick_start/pricing/", "zh-pricing.html"],
+	["https://api-docs.deepseek.com/quick_start/pricing.md", "en-pricing.md"],
+	["https://api-docs.deepseek.com/zh-cn/quick_start/pricing.md", "zh-pricing.md"],
 	["https://api-docs.deepseek.com/updates/", "en-updates.html"],
 	["https://api-docs.deepseek.com/news/news261017/", "en-news.html"]
 ]);
@@ -19,8 +21,9 @@ globalThis.fetch = async (input) => {
 	if (testCase === "changed" && url === "https://api-docs.deepseek.com/quick_start/pricing/") {
 		body = body.replace("$0.003", "$0.004");
 	}
-	if (testCase === "malformed" && url === "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/") {
+	if (testCase === "malformed" && url === "https://api-docs.deepseek.com/zh-cn/quick_start/pricing.md") {
 		body = "<html><body><table></table></body></html>";
 	}
-	return new Response(body, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
+	const contentType = url.endsWith(".md") ? "text/markdown; charset=utf-8" : "text/html; charset=utf-8";
+	return new Response(body, { status: 200, headers: { "content-type": contentType } });
 };

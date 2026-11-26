@@ -1,6 +1,6 @@
 {
   "name": "dsh-usage-scope",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "type": "module",
   "main": "lib/index.js",
   "description": "DeepSeek Harness Desktop plugin (minimum host v0.2.1-rc.1; 0.9.0 qualified on v0.2.2-rc.1): preserves native StatsPills and adds provider-billed Session and Subagents accounting, Local Today totals, balance, and Beijing date-type pricing status.",
@@ -15,6 +15,10 @@
     "test": "node --test",
     "check:upstream": "node scripts/check-deepseek-docs.mjs",
     "check:language": "node scripts/check-language-policy.mjs"
+  },
+  "devDependencies": {
+    "marked": "18.3.0",
+    "parse5": "8.1.1"
   },
   "exports": {
     ".": {
