@@ -8,12 +8,20 @@ This guide records technical context, key decisions, and handoff information. In
 - Current maintained runtime and documentation surface: **DSH Desktop**. Desktop uses the full application through Electron with its own `$DSH_HOME/profiles/desktop`, plugin package-manager state, and bundled pnpm. `dsh.client.platform: "web"` remains the Cordis client-platform identifier for the embedded renderer. Local Today uses that renderer's IANA time zone and provider-neutral Session logs, for both the DeepSeek API-key and account-login routes. Manage plugins from the Desktop app's Plugins page and configure the Desktop profile separately.
 - Upstream reference: [DSH v0.2.2-rc.1 release](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.1).
 - Stack: ESM JavaScript, Cordis Host/client bundles, `@deepseek-ai/schemastery`, and `zod`. The upstream documentation checker uses `marked` 18.3.0 and `parse5` 8.1.1 as development-only Markdown/HTML metadata parsers.
-- The billing projection version is `stateVersion: 8`. Version 5 added statutory-holiday date spans; version 6 added localized holiday names; version 7 changed reported cache-write pricing; version 8 introduces the accepted provider-billed usage/read-model shape and refolds prior Sessions.
+- The billing projection version is `stateVersion: 9`. Version 5 added statutory-holiday date spans; version 6 added localized holiday names; version 7 changed reported cache-write pricing; version 8 introduced the accepted provider-billed usage/read-model shape; version 9 refolds persisted totals with the added 2027 statutory-holiday classification.
 - Session cost estimates cover model token usage only. Search and Fetch request fees are not included because Session records do not provide durable counts of billable successful requests. See [Search and Fetch pricing history](docs/PRICING_HISTORY.md).
 - For a GitHub installation already migrated to package `dsh-usage-scope` `0.10.0`, Desktop's profile package manager installs the dependencies declared by the plugin. Restart Desktop after installing or updating. To update that installation, submit the same URL again through Add Plugin; `0.9.0` installations must follow the identity-upgrade steps in [README.md](README.md#upgrade-from-090).
 - A Desktop local-directory installation is recorded as `link:` and does not install dependencies into the linked directory. Install the declared runtime dependencies in the repository before using this development path. The Desktop-bundled `dsh plugin --profile desktop` CLI can manage the reserved Desktop profile; the general public `dsh` CLI cannot.
-- Package/project identity is `dsh-usage-scope`; Host and Loader ID and RPC prefix are `usage-scope`; the client module ID is `dsh-usage-scope`; locale keys use `usageScope`. Public configuration fields/defaults, the `billingLedger` projection key, and `stateVersion: 8` are unchanged.
+- Package/project identity is `dsh-usage-scope`; Host and Loader ID and RPC prefix are `usage-scope`; the client module ID is `dsh-usage-scope`; locale keys use `usageScope`. Public configuration fields/defaults and the `billingLedger` projection key remain unchanged; the current state version is listed above.
 - At the 2026-11-25 migration preflight, public repository ID `1341569357` was named `xingyi5202/dsh-stats-decimal`. Read-only GitHub metadata now confirms that same ID as `xingyi5202/dsh-usage-scope`. The local `origin` is `git@github.com:xingyi5202/dsh-usage-scope.git` (SSH); the public GitHub installation URL copied from the Code menu is HTTPS, and both identify the same repository.
+
+## 0.10.2 calendar maintenance
+
+The bundled calendar now covers 2026 and 2027. The new annual data changes 2027 holiday weekdays from the unknown-year weekday fallback to all-day off-peak pricing. A user may install this release after events on those dates have already been persisted, so `billingLedger` advances from state version `8` to `9` to request a full refold from Session events. The state and wire schemas, projection key, public configuration, model rates, and balance routes are unchanged. Existing 2026 classifications are unchanged. The saved 0.9.0 fixture retains its original state version `8`; tests rebuild its events at the current version before continuing the Session.
+
+The [DSH v0.2.2-rc.1 projection registry](https://github.com/deepseek-ai/deepseek-harness/blob/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/packages/session/session-projection/src/index.ts) rejects checkpoints with a different `stateVersion` and rebuilds from `init` plus Session events. Retain the documented Desktop restart after updating; this patch does not add a separate data-migration mechanism.
+
+Both Host pricing and client holiday labels use the annual data through the shared calendar entry point. The calendar has no runtime network lookup, and unsupported years keep the weekday/weekend fallback. See [calendar sources and maintenance](docs/BILLING_CALENDAR.md). This change adds no DSH runtime qualification.
 
 ## 0.10.0 identity migration
 
@@ -39,9 +47,9 @@ This adoption changes no DSH runtime, pricing, or release qualification.
 
 ## 0.9.0 architecture and qualification (historical)
 
-The detailed 0.8.x architecture notes below are retained as historical context. Where they conflict with this section, the 0.9.0 description is authoritative.
+The detailed 0.8.x architecture notes below are retained as historical context. Where they conflict with this section, the 0.9.0 architecture description supersedes them. Later changes, including the current projection state version, are recorded in Current status and the version-specific maintenance sections above.
 
-- **Projection lifecycle:** plugin activation awaits asynchronous `sessionProjections.register` and publishes consumers only after registration; the projection disposes through its returned handle. `stateVersion` is `8`.
+- **Projection lifecycle:** plugin activation awaits asynchronous `sessionProjections.register` and publishes consumers only after registration; the projection disposes through its returned handle. The 0.9.0 release used `stateVersion: 8`.
 - **Session accounting:** the Host folds own provider usage events only (`event.seq >= inheritedEventCount`), covering assistant messages, attempts, stream fallback/replacement, retry additivity, and model/provider attribution. Fork-inherited prefixes are never billed to the child.
 - **Tree accounting:** authoritative membership comes from DSH `subagents.listDescendants`; Coordinator Direct and descendants are aggregated separately, and Tree = Direct + Subagents Aggregate. Partial, unknown, corrupt, and unavailable membership remain truthful.
 - **Primary UI:** compact scopes are Session, Subagents, Local Today, and Balance. Subagents uses `tree.subagentsAggregate` money/tokens only; Tree Total is explanatory. Compact is 2×2 on ordinary desktop and 1×4 when genuinely narrow; the query container is plugin-owned.
@@ -75,7 +83,7 @@ Balance is not written to the Session. Session logs reject unknown event types, 
 - `lib/client.js`: responsive Usage & Billing footer, accounting detail popup, progressive Session/Subagents/Local Today/Balance state, localization, and Balance polling.
 - `lib/usage.js`: shared provider-usage normalization/fold for messages, attempts, streams, retries, replacement, inherited-prefix filtering, and reasoning presence.
 - `lib/pricing.js`: Historical price periods, announcement archive, price overrides, cost calculation, and Beijing-time peak/off-peak classification.
-- `lib/billing-calendar/index.js`: The single program entry point for annual statutory-holiday data and Host date queries. `2026.js` contains the complete 2026 official holiday spans.
+- `lib/billing-calendar/index.js`: The single program entry point for annual statutory-holiday data and Host date queries. `2026.js` and `2027.js` contain their respective complete official holiday spans.
 - `docs/BILLING_CALENDAR.md`: Holiday-pricing evidence, calendar sources, missing-year fallback, and annual maintenance.
 - `docs/PRICING_HISTORY.md`: Historical pricing evidence, timestamp precision, and announcement revisions.
 - `docs/DEEPSEEK_NEWS_INDEX.md`: Chinese and English official news links because the official site has no single news index.
@@ -92,7 +100,7 @@ Balance is not written to the Session. Session logs reject unknown event types, 
 ### DSH projection contract
 
 - Internal state includes `cumulative`, `today`, `todayStamp`, and `pricingKnown`.
-- The client view includes `enabled`, the non-sensitive `balanceEnabled` feature flag, `currencies`, `peakHours`, `publicHolidaySpans` with localized names, `cumulative`, `today`, and `pricingKnown`. It does not expose internal `todayStamp` or calendar-source metadata. The client still receives `today` as a change signal, but displays the open Session's client-time-zone day from authenticated RPC alongside the all-session total. `balanceEnabled` is presentation/configuration metadata; the persisted ledger state and `stateVersion: 7` do not change, so no cost refold is required.
+- The client view includes `enabled`, the non-sensitive `balanceEnabled` feature flag, `currencies`, `peakHours`, `publicHolidaySpans` with localized names, `cumulative`, `today`, and `pricingKnown`. It does not expose internal `todayStamp` or calendar-source metadata. The client still receives `today` as a change signal, but displays the open Session's client-time-zone day from authenticated RPC alongside the all-session total. `balanceEnabled` is presentation/configuration metadata. Its introduction during 0.8.x did not change that release's persisted ledger state version `7`; this historical observation does not describe the current projection version or later refold requirements.
 - The DSH contract uses `wire.viewSchema` to provide projection data to the client. Without `wire`, `useProjection("billingLedger")` receives no renderable data.
 - If the projection state or wire view changes, update the state schema, wire view schema, client consumer, and `stateVersion` together.
 - `todayStamp` clears last-day cost before folding events from another calendar day, preventing values from different days from being mixed.
@@ -118,7 +126,7 @@ Balance is not written to the Session. Session logs reject unknown event types, 
 - Each annual file preserves every date in the full holiday periods published by the State Council notice, including weekend dates. Weekend makeup workdays are not holiday data.
 - The client labels a date in this order: statutory holiday, weekend, then weekday peak/off-peak. This label does not change the cost calculation rule.
 - If the projection wire view changes, update its schema, client consumer, and `stateVersion`. If historical period classification changes, also increment the version so old totals are refolded.
-- Only 2026 is currently bundled. Unsupported years do not infer future holidays and keep the existing weekday/weekend rules. Before adding a year, check the State Council General Office notice and follow `docs/BILLING_CALENDAR.md`.
+- The bundled years are 2026 and 2027. Unsupported years do not infer future holidays and keep the existing weekday/weekend rules. Before adding a year, check the State Council General Office notice and follow `docs/BILLING_CALENDAR.md`.
 
 ### Credentials and balance
 

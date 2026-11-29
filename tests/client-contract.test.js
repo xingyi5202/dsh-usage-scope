@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { holidaySpansForClient } from "../lib/billing-calendar/index.js";
 
 const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
 
@@ -492,6 +493,23 @@ test("browser current-period logic honors Host-supplied holiday spans", () => {
 	const hostHolidaySpans = [{ startDate: "2026-09-25", endDate: "2026-09-27" }];
 	assert.equal(clientExports.__currentPeriodStatusForTest(Date.UTC(2026, 8, 25, 1), peakHours, hostHolidaySpans).band, "valley");
 	assert.equal(clientExports.__currentPeriodStatusForTest(Date.UTC(2026, 8, 28, 1), peakHours, hostHolidaySpans).band, "peak");
+
+	const currentPeriodStatus = clientExports.__currentPeriodStatusForTest;
+	const bundledSpans = holidaySpansForClient();
+	for (const date of ["2027-01-02", "2027-02-05", "2027-04-03", "2027-05-01", "2027-06-09", "2027-09-15", "2027-10-01"]) {
+		const status = currentPeriodStatus(Date.parse(`${date}T09:00:00+08:00`), peakHours, bundledSpans);
+		assert.equal(status.dayType, "holiday", `${date} holiday takes precedence over weekend`);
+		assert.equal(status.band, "valley");
+	}
+	const dragonBoat = currentPeriodStatus(Date.parse("2027-06-09T09:00:00+08:00"), peakHours, bundledSpans);
+	assert.equal(dragonBoat.name, "端午节");
+	assert.equal(dragonBoat.nameEn, "Dragon Boat Festival");
+	const makeupWeekend = currentPeriodStatus(Date.parse("2027-02-14T09:00:00+08:00"), peakHours, bundledSpans);
+	assert.equal(makeupWeekend.dayType, "weekend");
+	assert.equal(makeupWeekend.band, "valley");
+	const unknownYear = currentPeriodStatus(Date.parse("2028-01-03T09:00:00+08:00"), peakHours, bundledSpans);
+	assert.equal(unknownYear.dayType, "weekday");
+	assert.equal(unknownYear.band, "peak");
 });
 
 test("currency formatting truncates at display boundaries and handles defensive inputs", () => {

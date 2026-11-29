@@ -10,9 +10,9 @@ const [packageJson, host, client, bundle] = await Promise.all([
 	read("../cordis.patch.yml")
 ]);
 
-test("package, Host, client, and bundle use the 0.10.1 identity", () => {
+test("package, Host, client, and bundle use the 0.10.2 identity", () => {
 	assert.equal(packageJson.name, "dsh-usage-scope");
-	assert.equal(packageJson.version, "0.10.1");
+	assert.equal(packageJson.version, "0.10.2");
 	assert.match(host, /export const name = "usage-scope"/);
 	assert.match(client, /id: "dsh-usage-scope"/);
 	assert.match(client, /const NS = "usage-scope"/);
@@ -39,6 +39,6 @@ test("public configuration and billing projection identities remain stable", () 
 		assert.ok(host.includes(key), `configuration field ${key}`);
 	}
 	assert.match(host, /key: "billingLedger"/);
-	assert.match(host, /stateVersion: 8/);
+	assert.match(host, /stateVersion: 9/);
 	assert.match(client, /useProjection\("billingLedger"\)/);
 });

@@ -9,6 +9,16 @@ const FLASH_IDS = [
 	"deepseek-v4-flash-vision-exp"
 ];
 
+const HOLIDAYS_2027 = [
+	{ startDate: "2027-01-01", endDate: "2027-01-03", name: "元旦", nameEn: "New Year's Day" },
+	{ startDate: "2027-02-05", endDate: "2027-02-13", name: "春节", nameEn: "Spring Festival" },
+	{ startDate: "2027-04-03", endDate: "2027-04-05", name: "清明节", nameEn: "Qingming Festival" },
+	{ startDate: "2027-05-01", endDate: "2027-05-05", name: "劳动节", nameEn: "Labour Day" },
+	{ startDate: "2027-06-09", endDate: "2027-06-09", name: "端午节", nameEn: "Dragon Boat Festival" },
+	{ startDate: "2027-09-15", endDate: "2027-09-15", name: "中秋节", nameEn: "Mid-Autumn Festival" },
+	{ startDate: "2027-10-01", endDate: "2027-10-07", name: "国庆节", nameEn: "National Day" }
+];
+
 test("all accepted Flash ids use the current V4.1 Flash prices", () => {
 	for (const model of FLASH_IDS) assert.deepEqual(PRICES[model], PRICES["deepseek-flash"]);
 	assert.deepEqual(PRICES["deepseek-flash"], {
@@ -103,7 +113,7 @@ test("bundled 2026 statutory holidays are off-peak for historical pricing", () =
 	const oct1AtPeak = Date.UTC(2026, 9, 1, 1, 0);
 	assert.equal(bandForTime(sep25AtPeak, peakHours), "valley");
 	assert.equal(bandForTime(oct1AtPeak, peakHours), "valley");
-	for (const { endDate } of holidaySpansForClient()) {
+	for (const { endDate } of holidaySpansForClient().filter(({ startDate }) => startDate.startsWith("2026-"))) {
 		assert.equal(bandForTime(Date.parse(`${endDate}T01:00:00Z`), peakHours), "valley", `${endDate} remains a holiday`);
 	}
 	assert.equal(bandForTime(Date.UTC(2026, 8, 28, 1, 0), peakHours), "peak");
@@ -119,11 +129,41 @@ test("Beijing holiday lookup uses UTC epoch boundaries and falls back outside bu
 	assert.equal(bandForTime(Date.UTC(2026, 8, 24, 1, 0), peakHours), "peak");
 	assert.equal(isStatutoryPublicHoliday(Date.UTC(2026, 8, 24, 15, 59, 59)), false);
 	assert.equal(isStatutoryPublicHoliday(Date.UTC(2026, 8, 24, 16, 0, 0)), true);
-	assert.equal(bandForTime(Date.UTC(2027, 0, 4, 1, 0), peakHours), "peak");
-	assert.equal(bandForTime(Date.UTC(2027, 0, 2, 1, 0), peakHours), "valley");
+	assert.equal(isStatutoryPublicHoliday(Date.parse("2028-01-03T09:00:00+08:00")), false);
+	assert.equal(bandForTime(Date.parse("2028-01-03T09:00:00+08:00"), peakHours), "peak");
+	assert.equal(isStatutoryPublicHoliday(Date.parse("2028-01-01T09:00:00+08:00")), false);
+	assert.equal(bandForTime(Date.parse("2028-01-01T09:00:00+08:00"), peakHours), "valley");
 });
 
-test("browser calendar payload contains the seven complete official 2026 holiday spans", () => {
+test("every 2027 holiday date is off-peak with exact Beijing midnight boundaries", () => {
+	const peakHours = [9, 10, 11, 14, 15, 16, 17];
+	const dayMs = 24 * 60 * 60 * 1000;
+	for (const { startDate, endDate } of HOLIDAYS_2027) {
+		const start = Date.parse(`${startDate}T00:00:00+08:00`);
+		const end = Date.parse(`${endDate}T23:59:59.999+08:00`);
+		assert.equal(isStatutoryPublicHoliday(start - 1), false, `${startDate} before Beijing midnight`);
+		assert.equal(isStatutoryPublicHoliday(start), true, `${startDate} at Beijing midnight`);
+		assert.equal(isStatutoryPublicHoliday(end), true, `${endDate} final millisecond`);
+		assert.equal(isStatutoryPublicHoliday(end + 1), false, `${endDate} after Beijing midnight`);
+		for (let date = start; date <= end; date += dayMs) {
+			assert.equal(isStatutoryPublicHoliday(date), true);
+			assert.equal(bandForTime(date + 9 * 60 * 60 * 1000, peakHours), "valley");
+		}
+	}
+	for (const date of ["2027-01-04", "2027-02-15", "2027-04-06", "2027-05-06", "2027-06-10", "2027-09-16", "2027-10-08"]) {
+		assert.equal(bandForTime(Date.parse(`${date}T09:00:00+08:00`), peakHours), "peak", `${date} resumes weekday pricing`);
+	}
+});
+
+test("all five 2027 makeup weekends remain off-peak without becoming holidays", () => {
+	for (const date of ["2027-01-31", "2027-02-14", "2027-05-08", "2027-09-26", "2027-10-09"]) {
+		const time = Date.parse(`${date}T09:00:00+08:00`);
+		assert.equal(isStatutoryPublicHoliday(time), false, `${date} is not a holiday span`);
+		assert.equal(bandForTime(time, [9]), "valley", `${date} retains weekend pricing`);
+	}
+});
+
+test("browser calendar payload contains the complete 2026 and 2027 official spans", () => {
 	assert.deepEqual(holidaySpansForClient(), [
 		{ startDate: "2026-01-01", endDate: "2026-01-03", name: "元旦", nameEn: "New Year's Day" },
 		{ startDate: "2026-02-15", endDate: "2026-02-23", name: "春节", nameEn: "Spring Festival" },
@@ -131,7 +171,8 @@ test("browser calendar payload contains the seven complete official 2026 holiday
 		{ startDate: "2026-05-01", endDate: "2026-05-05", name: "劳动节", nameEn: "Labour Day" },
 		{ startDate: "2026-06-19", endDate: "2026-06-21", name: "端午节", nameEn: "Dragon Boat Festival" },
 		{ startDate: "2026-09-25", endDate: "2026-09-27", name: "中秋节", nameEn: "Mid-Autumn Festival" },
-		{ startDate: "2026-10-01", endDate: "2026-10-07", name: "国庆节", nameEn: "National Day" }
+		{ startDate: "2026-10-01", endDate: "2026-10-07", name: "国庆节", nameEn: "National Day" },
+		...HOLIDAYS_2027
 	]);
 	assert.equal(holidaySpansForClient().some(({ startDate, endDate }) => startDate <= "2026-09-20" && "2026-09-20" <= endDate), false);
 	assert.equal(holidaySpansForClient().some(({ startDate, endDate }) => startDate <= "2026-10-10" && "2026-10-10" <= endDate), false);

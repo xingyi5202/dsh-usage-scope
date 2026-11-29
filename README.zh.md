@@ -6,9 +6,9 @@
 
 [English](README.md) | 中文
 
-> 本文件是与插件版本 `0.10.1` 对应的中文理解快照。发生冲突时，以英文版 `README.md` 为准；快照版本和同步状态见[本地化清单](docs/localization-manifest.json)。
+> 本文件是与插件版本 `0.10.2` 对应的中文理解快照。发生冲突时，以英文版 `README.md` 为准；快照版本和同步状态见[本地化清单](docs/localization-manifest.json)。
 
-这是一个运行于 DeepSeek Harness Desktop 应用的 Cordis 插件。它保留 DSH 原生可展开会话统计，并增加 provider 计费的 Session 与子智能体费用、余额和当前计价时段。费用由 Host 根据 Session 事件计算。余额通过 Host 侧 RPC 查询，API Key 不会进入 renderer 或 Session 日志。
+这是一个运行于 DeepSeek Harness Desktop 应用、提供 DeepSeek 本地费用估算的 Cordis 插件。它保留 DSH 原生可展开会话统计，并增加 Session 与子智能体费用估算、DeepSeek 余额和当前计价时段。Host 根据 Session 用量事件和配置的模型价格计算估算值，不代表官方账单。余额通过 Host 侧 RPC 查询，API Key 不会进入 renderer 或 Session 日志。
 
 项目和 DSH 安装包均命名为 `dsh-usage-scope`；其 Host 和 Loader 身份为 `usage-scope`。
 
@@ -16,7 +16,7 @@
 
 - 保留 DSH 原生 `StatsPills` 的轮次、速度、精确 token 数和缓存命中详情。
 - 独立显示 Usage & Billing 页脚，不覆盖 DSH 原生 `stats` 项。
-- 从 Session 自身的 provider usage 事件计算费用，包含 attempt、stream 与 retry replacement 语义，并排除 fork 继承的历史。
+- 从 Session 自身的 provider usage 事件估算费用，包含 attempt、stream 与 retry replacement 语义，并排除 fork 继承的历史。
 - 通过 DSH 权威子代理成员关系显示仅包含后代的子智能体费用，不根据 parent/header 推断。
 - 显示累计费用、当前客户端本地日期费用、独立的本地今日 profile 汇总，以及所选 provider 的 CNY/USD 余额。
 - 根据每条事件发生时的历史模型价格、缓存桶、输出 token 及北京时间计价时段重放费用。
@@ -145,7 +145,7 @@ Desktop 使用 `$DSH_HOME\profiles\desktop\cordis.patch.yml`。文件不存在�
 
 ### `peakHours`
 
-填写北京时间工作日的高峰钟点，范围为 0–23。例如，北京时间 09:00–12:00 和 14:00–18:00 为高峰时填写 `[9,10,11,14,15,16,17]`。计算使用固定 UTC+8，不受 Host 时区和夏令时影响。周六、周日（包括调休上班日）及已编入日历的中国法定节假日全天按谷价。当前日历包含 2026 年假期；未内置年份仍按周末规则及 `peakHours` 判断工作日，不推测假期。空数组表示全天谷价。
+填写北京时间工作日的高峰钟点，范围为 0–23。例如，北京时间 09:00–12:00 和 14:00–18:00 为高峰时填写 `[9,10,11,14,15,16,17]`。计算使用固定 UTC+8，不受 Host 时区和夏令时影响。周六、周日（包括调休上班日）及已编入日历的中国法定节假日全天按谷价。当前日历包含 2026 和 2027 年假期；未内置年份仍按周末规则及 `peakHours` 判断工作日，不推测假期。空数组表示全天谷价。
 
 ### 价格与模型
 

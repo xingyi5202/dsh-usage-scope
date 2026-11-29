@@ -192,7 +192,7 @@ for (const directory of ["lib", "scripts", "tests"]) {
 					}
 				}
 			}
-		} else if (normalizedFile !== "lib/billing-calendar/2026.js" && directory === "lib") {
+		} else if (!/^lib\/billing-calendar\/\d{4}\.js$/.test(normalizedFile) && directory === "lib") {
 			for (const [index, line] of source.split(/\r?\n/).entries()) {
 				if (cjk.test(line)) report(file, index + 1, "CJK found outside the documented source-data file.");
 			}

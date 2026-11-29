@@ -6,7 +6,7 @@
 
 English | [中文](README.zh.md)
 
-This Cordis plugin runs in the DeepSeek Harness Desktop app. It preserves DSH's expandable native session statistics and adds provider-billed Session and Subagent costs, balances, and the current pricing period. Costs are calculated on the Host from Session events. Balance requests use Host-side RPC, so the API key never enters the renderer or Session log.
+This Cordis plugin runs in the DeepSeek Harness Desktop app and provides local DeepSeek cost estimates. It preserves DSH's expandable native session statistics and adds Session and Subagent estimates, DeepSeek balances, and the current pricing period. The Host calculates estimates from Session usage events and configured model prices; they are not official bills. Balance requests use Host-side RPC, so the API key never enters the renderer or Session log.
 
 The project and installable DSH package are named `dsh-usage-scope`. Its Host and Loader identity is `usage-scope`.
 
@@ -14,7 +14,7 @@ The project and installable DSH package are named `dsh-usage-scope`. Its Host an
 
 - Keeps native `StatsPills` details for turns, speed, exact token counts, and cache hits.
 - Adds a separate Usage & Billing footer without replacing DSH's native `stats` item.
-- Bills the open Session from its own provider usage events, including attempt, stream, and retry replacement semantics, and excludes fork-inherited history.
+- Estimates the open Session's cost from its own provider usage events, including attempt, stream, and retry replacement semantics, and excludes fork-inherited history.
 - Shows descendant-only Subagents accounting from authoritative DSH subagent membership; no parent/header inference.
 - Shows cumulative and current client-local-day cost, an independent Local Today profile total, and the selected provider's balance in CNY and USD.
 - Replays each event using its historical model price, cache buckets, output tokens, and Beijing-time pricing period.
@@ -144,7 +144,7 @@ Local Today reads live and persisted Session logs through DSH's `sessionQuery` s
 
 ### `peakHours`
 
-List the Beijing weekday peak hours as integers from 0 to 23. For example, use `[9,10,11,14,15,16,17]` for 09:00–12:00 and 14:00–18:00 Beijing time. Calculation uses a fixed UTC+8 offset, independent of the Host time zone and daylight-saving time. Saturdays, Sundays (including makeup workdays), and bundled Chinese statutory holidays use off-peak prices all day. The calendar currently includes 2026 holidays. Unsupported years use weekend rules and `peakHours` for weekdays; holidays are not inferred. An empty list means off-peak all day.
+List the Beijing weekday peak hours as integers from 0 to 23. For example, use `[9,10,11,14,15,16,17]` for 09:00–12:00 and 14:00–18:00 Beijing time. Calculation uses a fixed UTC+8 offset, independent of the Host time zone and daylight-saving time. Saturdays, Sundays (including makeup workdays), and bundled Chinese statutory holidays use off-peak prices all day. The calendar currently includes 2026 and 2027 holidays. Unsupported years use weekend rules and `peakHours` for weekdays; holidays are not inferred. An empty list means off-peak all day.
 
 ### Prices and models
 

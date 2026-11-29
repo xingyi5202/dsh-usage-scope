@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-11-29
+
+### Added
+
+- Bundle China's official 2027 statutory-holiday calendar for all-day off-peak pricing and localized holiday labels; preserve weekend makeup workdays as off-peak and retain the weekday/weekend fallback for unbundled years.
+
+### Changed
+
+- Advance `billingLedger` to state version `9` so persisted events are refolded with the 2027 holiday classification; the projection key, state/wire shapes, model rates, and balance routes remain unchanged.
+- Clarify the README's DeepSeek local-estimate scope and synchronize its Chinese release snapshot.
+
+### Fixed
+
+- Distinguish historical projection-version notes from the current contract in development and adoption documentation.
+- Extend the existing language-check exception to annual calendar data and restore the dependency-free Host test harness's schema-constructor and real usage-fold bindings; schema validation still requires the declared runtime dependencies.
+
 ## [0.10.1] - 2026-11-26
 
 ### Changed

@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { holidaySpansForClient } from "../lib/billing-calendar/index.js";
 import { bandForTime, costOf, localDayStart, mergePricing } from "../lib/pricing.js";
+import { addBuckets, applyUsageEvent, cacheHitOf, emptyUsageState, subtractBuckets } from "../lib/usage.js";
 
 const source = await readFile(new URL("../lib/index.js", import.meta.url), "utf8");
 const DOCUMENTED_PEAK_HOURS = Object.freeze([9, 10, 11, 14, 15, 16, 17]);
@@ -11,6 +12,7 @@ const DOCUMENTED_PEAK_HOURS = Object.freeze([9, 10, 11, 14, 15, 16, 17]);
 function makeSchemaStub() {
 	return {
 		default: makeSchemaStub,
+		extend: makeSchemaStub,
 		max: makeSchemaStub,
 		min: makeSchemaStub,
 		natural: makeSchemaStub,
@@ -39,6 +41,11 @@ function loadHostApplyFromSource() {
 		localDayStart,
 		mergePricing,
 		holidaySpansForClient,
+		addBuckets,
+		applyUsageEvent,
+		cacheHitOf,
+		emptyUsageState,
+		subtractBuckets,
 		Response,
 		AbortController,
 		TextDecoder,
@@ -337,7 +344,7 @@ try {
 		&& (String(error.message).includes("@deepseek-ai/schemastery") || String(error.message).includes("zod"));
 	if (!missingDeclaredRuntime) throw error;
 	// Execute the unchanged production module body with only its unavailable
-	// schema constructors stubbed; pricing and calendar functions stay real.
+	// schema constructors stubbed; pricing, calendar, and usage functions stay real.
 	applyHost = loadHostApplyFromSource();
 }
 
@@ -345,7 +352,7 @@ test("projection exposes period configuration and invalidates old cached prices"
 	assert.match(source, /peakHours: \[\.\.\.peakHours\]/);
 	assert.match(source, /publicHolidaySpans: holidaySpansForClient\(\)/);
 	assert.match(source, /publicHolidaySpans: zod\.array/);
-	assert.match(source, /stateVersion: 8/);
+	assert.match(source, /stateVersion: 9/);
 	assert.match(source, /const transition = applyUsageEvent\(state\.usage, event\);/);
 });
 
@@ -353,7 +360,7 @@ test("the declared runtime dependencies activate real wire-schema validation", {
 	assert.equal(hasRealWireSchema, true);
 });
 
-	test("Host projection folds historical holiday usage at valley and wires labeled spans", async () => {
+test("Host projection folds historical holiday usage at valley and wires labeled spans", async () => {
 	const projections = [];
 	const ctx = {
 		sessionProjections: { register: (projection) => projections.push(projection) },
@@ -396,6 +403,32 @@ test("the declared runtime dependencies activate real wire-schema validation", {
 	} finally {
 		Date.now = realNow;
 	}
+});
+
+test("Host replay prices a 2027 weekday holiday at valley and publishes its localized span", async () => {
+	const projection = await makeBillingProjection({ peakHours: [...DOCUMENTED_PEAK_HOURS] });
+	const eventTime = Date.parse("2027-06-09T09:00:00+08:00");
+	const event = {
+		type: "assistant/message",
+		seq: 0,
+		time: eventTime,
+		data: {
+			turn: 1,
+			step: 1,
+			usage: { inputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 },
+			message: { source: { kind: "model", provider: "deepseek-official", model: "deepseek-flash" } }
+		}
+	};
+	const rebuilt = projection.apply(projection.init(undefined, 0), event);
+	assert.equal(projection.stateVersion, 9);
+	assert.equal(rebuilt.cumulative.CNY, 1);
+	assert.equal(rebuilt.today.CNY, 1);
+	assert.notEqual(rebuilt.cumulative.CNY, costOf({ uncachedInputTokens: 1_000_000 }, "deepseek-flash", "peak", ["CNY"], undefined, eventTime).CNY);
+	const view = projection.wire.view(rebuilt);
+	assert.deepEqual(view.publicHolidaySpans.find((span) => span.startDate === "2027-06-09"), {
+		startDate: "2027-06-09", endDate: "2027-06-09", name: "端午节", nameEn: "Dragon Boat Festival"
+	});
+	if (hasRealWireSchema) assert.deepEqual(projection.wire.viewSchema.parse(view), view);
 });
 
 function makeLifecycleContext(register, onDependent = () => {}) {
@@ -603,11 +636,11 @@ test("billingLedger counts own attempt/retry usage and excludes inherited histor
 	assert.equal(state.today.CNY, firstCost.CNY + replacedCost.CNY);
 	assert.equal(state.pricingKnown, true);
 	assert.equal(state.usage.usageKnown, true);
-	assert.equal(projection.stateVersion, 8);
+	assert.equal(projection.stateVersion, 9);
 	if (hasRealWireSchema) assert.deepEqual(projection.stateSchema.parse(state), state);
 });
 
-test("0.9.0 saved Session projection continues under the renamed plugin", async () => {
+test("the state-version bump refolds the unchanged 0.9.0 Session before continuation", async () => {
 	const fixture = JSON.parse(await readFile(new URL("./fixtures/session-0.9.0-projection.json", import.meta.url), "utf8"));
 	const previousTimeZone = process.env.TZ;
 	process.env.TZ = fixture.session.timeZone;
@@ -621,14 +654,15 @@ test("0.9.0 saved Session projection continues under the renamed plugin", async 
 		assert.equal(fixture.session.timeZone, "Europe/Paris");
 		assert.equal(saved.key, projection.key);
 		assert.equal(saved.key, "billingLedger");
-		assert.equal(saved.stateVersion, projection.stateVersion);
 		assert.equal(saved.stateVersion, 8);
+		assert.equal(projection.stateVersion, 9);
+		assert.notEqual(saved.stateVersion, projection.stateVersion);
 
 		let rebuilt = projection.init(undefined, fixture.session.inheritedEventCount);
 		for (const event of fixture.session.events) rebuilt = projection.apply(rebuilt, event);
 		assert.equal(JSON.stringify(rebuilt), JSON.stringify(saved.state));
 
-		const continued = projection.apply(saved.state, fixture.session.nextEvent);
+		const continued = projection.apply(rebuilt, fixture.session.nextEvent);
 		assert.equal(continued.usage.tokens.uncachedInput, saved.state.usage.tokens.uncachedInput + 400);
 		assert.equal(continued.usage.tokens.cacheRead, saved.state.usage.tokens.cacheRead + 100);
 		assert.equal(continued.usage.tokens.output, saved.state.usage.tokens.output + 25);
@@ -2980,7 +3014,7 @@ test("disabled balance view exposes only a boolean and the endpoint never reache
 	await applyHost(ctx, { enableCost: true, cnyEnabled: true, balance: { enabled: false } });
 	const view = projections[0].wire.view(projections[0].init());
 	assert.equal(view.balanceEnabled, false);
-	assert.equal(projections[0].stateVersion, 8);
+	assert.equal(projections[0].stateVersion, 9);
 	const response = await makeRpcRequest(route, VALID_BALANCE_RPC);
 	assert.equal((await response.json()).result.value.enabled, false);
 });
