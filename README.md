@@ -39,7 +39,7 @@ The project and installable DSH package are named `dsh-usage-scope`. Its Host an
 
 - Minimum required host: DeepSeek Harness `v0.2.1-rc.1` or later. The runtime actually qualified for plugin `0.9.0` is DSH `v0.2.2-rc.1`, Host protocol 4, with Node `v24.20.0` in the qualification environment. Version `0.10.0` changes plugin identity and installation metadata; it does not expand that runtime qualification.
 - Versions admitted by the minimum range may load, but later DSH versions are not automatically runtime-qualified. Historical RC.1 qualification remains limited to its original tested scope; raise the minimum only when a required Host capability or a demonstrated incompatibility warrants it.
-- The plugin uses projection, slot, and RPC contracts; this does not imply compatibility with versions outside the documented qualification record.
+- On DSH Desktop `v0.2.2-rc.5`, plugin `0.10.3` passed three checks covering early Session cost display, switching Sessions while Subagents was loading, and new-Session footer layout. A subsequent check confirmed that the accepted plugin loaded and answered all three usage requests. Broader rc.5 runtime qualification remains open. [Validation scope](DEVELOPMENT.md#desktop-validation-scope)
 - Desktop uses the separate `desktop` profile. Enable cost settings in that profile after installation.
 - Local Today reads the active profile's Session logs through DSH SessionQuery, independent of API-key or account-login authentication. It uses the public `observeSession` read path when available and falls back to `readSession`; the Desktop renderer supplies the local IANA time zone.
 - The plugin is ESM JavaScript and depends on `@deepseek-ai/schemastery` and `zod`.
@@ -65,12 +65,16 @@ Local Today    ¥40.12                Balance         ¥50.17
 
 The normal desktop layout is two columns by two rows. Genuinely narrow widths fall back to one column by four rows. The container is plugin-owned and width-driven; it does not depend on Session type.
 
+Session, Subagents and Local Today each display their result as soon as it is ready. The open Session's cost can appear while the plugin is still reading descendants or scanning the profile.
+
 - **Session** is the open Session's own cumulative/today cost.
 - **Subagents** is descendant-only cost from authoritative DSH subagent membership (`tree.subagentsAggregate`), not a Tree total and not a subtraction.
 - **Local Today** is the current client-time-zone day across the active DSH profile.
 - **Balance** is the selected provider's independent balance.
 
-The detail popup adds per-scope cache hit and sequential token rows for input, cache read, cache write, output, and reasoning. Ready scopes do not show a redundant status badge; partial, unknown, and unavailable states remain visible. When there are no Subagents, the compact scope shows `Not used` and the detail shows only a concise explanation. Multi-Agent tree total remains a lightweight explanatory line, not a primary component.
+The detail popup adds per-scope cache hit and sequential token rows for input, cache read, cache write, output, and reasoning. Ready scopes do not show a redundant status badge; partial, unknown, and unavailable states remain visible. Subagents status follows descendant usage independently of the Session's pricing. `Partial` marks incomplete membership and can appear together with `Cost unknown`; observed unpriced usage never becomes a zero amount. When complete membership confirms there are no Subagents, the compact scope shows `Not used` and the detail shows only a concise explanation. Multi-Agent tree total remains a lightweight explanatory line, not a primary component.
+
+On rc.5, a blank new Session starts with a centered input and no billing footer. Once the conversation footer appears, it follows the input card's width and width limit even before native statistics are available. Removing it restores the native dock's sizing.
 
 Amounts are truncated to two decimal places and are never rounded; token counts are displayed as grouped integers, not K/M/G abbreviations. Peak/off-peak pricing remains based on Beijing time. Each enabled currency appears once; unknown pricing does not hide or change the balance. The footer does not use monetary ellipsis or horizontal scrolling.
 
@@ -140,7 +144,9 @@ After editing the Desktop profile, restart Desktop. Installation alone does not 
 
 The footer appears only when `enableCost=true` and at least one currency is enabled. The compact footer shows the first configured CNY/USD currency; the detail popup shows all enabled currencies. Balance remains a separate compact scope and does not inherit cumulative/today semantics.
 
-Local Today reads live and persisted Session logs through DSH's `sessionQuery` service. The Desktop renderer supplies its IANA time zone, so the day boundary follows the device zone, including daylight-saving changes; UTC is used if the renderer cannot provide a zone. The estimate is independent of whether Sessions used DeepSeek API-key or account-login authentication. The Host prefers DSH's public `observeSession` read path, which avoids the v0.2.2 per-session persistence-listing preflight, and falls back to `readSession` when `observeSession` is unavailable. Short bursts of usage and Session events are coalesced. Local Today includes owned events from every Session in the profile, including subagents, and excludes fork-inherited events so they are not counted twice. Session and Subagents scopes load independently of Local Today. If the service is unavailable or any log cannot be read, Local Today reports unavailable rather than a fabricated zero. If a current-day event has unknown pricing, its daily amount reports `Cost unknown`. The value covers logs in the current DSH Desktop profile and is not an official account bill. Peak/off-peak pricing and its status label continue to use Beijing time.
+Local Today reads live and persisted Session logs through DSH's `sessionQuery` service. The Desktop renderer supplies its IANA time zone, so the day boundary follows the device zone, including daylight-saving changes; UTC is used if the renderer cannot provide a zone. The estimate is independent of whether Sessions used DeepSeek API-key or account-login authentication. The Host prefers DSH's public `observeSession` read path, which avoids the v0.2.2 per-session persistence-listing preflight, and falls back to `readSession` when `observeSession` is unavailable. Short bursts of usage and Session events are coalesced. Local Today includes owned events from every Session in the profile, including subagents, and excludes fork-inherited events so they are not counted twice. If the service is unavailable or any log cannot be read, Local Today reports unavailable rather than a fabricated zero. If a current-day event has unknown pricing, its daily amount reports `Cost unknown`. The value covers logs in the current DSH Desktop profile and is not an official account bill. Peak/off-peak pricing and its status label continue to use Beijing time.
+
+Displayed usage refreshes after relevant usage changes, Session removal, or a date/time-zone change, with a one-minute polling fallback. A date/time-zone change clears the old daily values while a fresh read runs. A stalled Host usage read becomes unavailable within 55 seconds, allowing a later refresh to retry; this does not change balance polling.
 
 ### `peakHours`
 

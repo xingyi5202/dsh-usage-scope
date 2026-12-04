@@ -6,7 +6,7 @@
 
 [English](README.md) | 中文
 
-> 本文件是与插件版本 `0.10.2` 对应的中文理解快照。发生冲突时，以英文版 `README.md` 为准；快照版本和同步状态见[本地化清单](docs/localization-manifest.json)。
+> 本文件是与插件版本 `0.10.3` 对应的中文理解快照。发生冲突时，以英文版 `README.md` 为准；快照版本和同步状态见[本地化清单](docs/localization-manifest.json)。
 
 这是一个运行于 DeepSeek Harness Desktop 应用、提供 DeepSeek 本地费用估算的 Cordis 插件。它保留 DSH 原生可展开会话统计，并增加 Session 与子智能体费用估算、DeepSeek 余额和当前计价时段。Host 根据 Session 用量事件和配置的模型价格计算估算值，不代表官方账单。余额通过 Host 侧 RPC 查询，API Key 不会进入 renderer 或 Session 日志。
 
@@ -41,7 +41,7 @@
 
 - 最低 Host 要求：DeepSeek Harness `v0.2.1-rc.1` 或更高版本。插件 `0.9.0` 实际完成运行时资格验证的是 DSH `v0.2.2-rc.1`、Host protocol 4，资格环境中的 Node 为 `v24.20.0`。`0.10.0` 变更插件身份和安装元数据，不扩展该运行时资格范围。
 - 版本范围允许加载并不表示更高版本已通过运行时资格验证。历史 RC.1 的资格结论仍仅适用于原测试范围；只有引入必需的 Host 能力或证实存在不兼容时，才提高最低版本。
-- 插件使用 projection、slot 和 RPC contract；这不代表兼容资格记录以外的 DSH 版本。
+- 插件 `0.10.3` 在 DSH Desktop `v0.2.2-rc.5` 上通过了三项检查，覆盖会话费用先行显示、子智能体费用仍在读取时切换会话，以及新会话的计费栏布局。后续启用检查确认，已接受的插件成功加载，三项用量请求均收到响应。rc.5 的全面运行时资格验证仍未完成。[验证范围](DEVELOPMENT.md#desktop-validation-scope)
 - Desktop 使用独立的 `desktop` profile。安装后需在该 profile 启用费用配置。
 - 本地今日通过 DSH SessionQuery 读取当前 profile 的 Session 日志，不依赖 API Key 或账户登录认证。优先使用公开 `observeSession` 读取路径；不可用时回退到 `readSession`。Desktop renderer 提供本地 IANA 时区。
 - 插件使用 ESM JavaScript，依赖 `@deepseek-ai/schemastery` 和 `zod`。
@@ -67,12 +67,16 @@ DSH 原生统计保持不变。插件在 composer 下方、原生统计 pills �
 
 正常桌面宽度为两列两行；真正狭窄的宽度回退为一列四行。容器由插件自己建立并按宽度响应，不依赖 Session 类型。
 
+会话、子智能体和本地今日三项费用各自就绪后即显示。即使插件仍在读取子智能体用量或扫描当前 profile 中的会话记录，当前会话的费用也可以先显示。
+
 - **会话**：当前 Session 自身累计/今日费用。
 - **子智能体**：来自 DSH 权威子代理成员关系的仅后代费用（`tree.subagentsAggregate`），不是 Tree 合计，也不是相减结果。
 - **本地今日**：当前 profile 在当前客户端时区当天的汇总。
 - **余额**：所选 provider 的独立余额。
 
-详情弹窗为每个 scope 增加缓存命中和逐行 token：输入、缓存读取、缓存写入、输出、推理。Ready scope 不重复显示正常状态；partial、unknown、unavailable 仍可见。没有子智能体时，compact 显示 `未使用`，详情只显示简洁说明。多智能体树合计只作为轻量解释行，不是主要组成项。
+详情弹窗为每个 scope 增加缓存命中和逐行 token：输入、缓存读取、缓存写入、输出、推理。Ready scope 不重复显示正常状态；partial、unknown、unavailable 仍可见。子智能体状态只根据后代用量判断，不受当前 Session 计价状态影响。`Partial` 表示成员关系不完整，可与费用未知同时出现；已经观察到但无法定价的用量不会显示为零金额。仅在成员关系完整且确认没有子智能体时，compact 显示 `未使用`，详情只显示简洁说明。多智能体树合计只作为轻量解释行，不是主要组成项。
+
+在 rc.5 中，空白新会话最初只显示居中的输入框，没有计费栏。进入对话后，即使原生统计尚未出现，计费栏也会随输入卡片的宽度和最大宽度显示。移除计费栏后，原生 dock 恢复自身的宽度分配。
 
 金额显示两位小数并直接截断，不四舍五入；token 数以分组整数显示，不使用 K/M/G 缩写。峰谷计价仍按北京时间。每个启用币种只显示一次；计价未知不会隐藏或改变余额。页脚不使用金额省略号或水平滚动。
 
@@ -141,7 +145,9 @@ Desktop 使用 `$DSH_HOME\profiles\desktop\cordis.patch.yml`。文件不存在�
 
 只有 `enableCost=true` 且至少启用一种币时才显示页脚。compact 页脚显示第一个配置的 CNY/USD 币种；详情弹窗显示全部启用币种。余额是独立的 compact scope，不使用累计/今日语义。
 
-本地今日通过 DSH 的 `sessionQuery` 服务读取实时和已持久化 Session 日志。Desktop renderer 会把 IANA 时区传给 Host，因此日期边界跟随设备时区并适用夏令时变化；renderer 无法提供时区时使用 UTC。该估算不依赖会话使用 DeepSeek API Key 还是账户登录认证。Host 优先使用公开的 `observeSession` 读取路径，避免 v0.2.2 中每次读取 Session 前的持久化列表预检；`observeSession` 不可用时回退到 `readSession`。短时间连续发生的用量和 Session 事件会合并刷新。本地今日包含当前 profile 中每个 Session 自己产生的事件（包括子代理），并排除 fork 继承的事件前缀以免重复计算。会话和子智能体 scope 独立于本地今日加载。若查询服务不可用或任一日志无法读取，本地今日显示不可用，而不是伪造零值；若当天任一事件价格未知，则显示费用未知。该值只覆盖当前 DSH Desktop profile 的日志，不是官方账户账单。峰谷计价仍按北京时间。
+本地今日通过 DSH 的 `sessionQuery` 服务读取实时和已持久化 Session 日志。Desktop renderer 会把 IANA 时区传给 Host，因此日期边界跟随设备时区并适用夏令时变化；renderer 无法提供时区时使用 UTC。该估算不依赖会话使用 DeepSeek API Key 还是账户登录认证。Host 优先使用公开的 `observeSession` 读取路径，避免 v0.2.2 中每次读取 Session 前的持久化列表预检；`observeSession` 不可用时回退到 `readSession`。短时间连续发生的用量和 Session 事件会合并刷新。本地今日包含当前 profile 中每个 Session 自己产生的事件（包括子代理），并排除 fork 继承的事件前缀以免重复计算。若查询服务不可用或任一日志无法读取，本地今日显示不可用，而不是伪造零值；若当天任一事件价格未知，则显示费用未知。该值只覆盖当前 DSH Desktop profile 的日志，不是官方账户账单。峰谷计价仍按北京时间。
+
+显示的用量在相关用量变化、Session 移除或日期／时区变化后刷新，并保留每分钟轮询。日期／时区变化时，旧的每日金额会先清除，再等待新读取。Host 用量读取若停滞，会在 55 秒内返回不可用，使后续刷新可以重试；余额轮询不受影响。
 
 ### `peakHours`
 

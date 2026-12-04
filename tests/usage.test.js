@@ -329,3 +329,101 @@ test("aggregate reasoning presence stays conservative and never changes billed t
 	assert.equal(mixed.reasoningReported, false);
 	assert.equal(totalUsageTokens(mixed.tokens), 60);
 });
+
+for (const [label, earlier] of [
+	["usage completeness", { input: 100, output: 10, reasoning: 0, total: 1 }],
+	["reasoning presence", { input: 100, output: 10, total: 110 }],
+	["both flags", { input: 100, output: 10, total: 1 }]
+]) {
+	test(`F5 same-slot replacement recovers ${label} independently`, () => {
+		const replacement = message(2, 1, 1, { usage: rawUsage({ input: 200, output: 20, reasoning: 5, total: 220 }) });
+		const before = applyAll(emptyUsageState(), [requestHeader(0), attempt(1, 1, 1, rawUsage(earlier))]).state;
+		const transition = applyUsageEvent(before, replacement);
+		const expected = applyAll(emptyUsageState(), [requestHeader(0), replacement]).state;
+		assert.deepEqual(transition.state.tokens, expected.tokens);
+		assert.equal(transition.state.usageKnown, true);
+		assert.equal(transition.state.reasoningReported, true);
+		assert.equal(transition.removed, before.last);
+		assert.equal(applyUsageEvent(transition.state, replacement).state, transition.state, "duplicate authoritative samples stay idempotent");
+	});
+}
+
+test("F5 same-slot known-to-unknown replacement is reversible in both directions", () => {
+	const known = message(1, 1, 1, { usage: rawUsage({ input: 100, output: 10, reasoning: 0, total: 110 }) }, 10);
+	let state = applyUsageEvent(emptyUsageState(), known).state;
+	state = applyUsageEvent(state, message(2, 1, 1, { usage: rawUsage({ input: 100, output: 10, total: 1 }) }, 10)).state;
+	assert.equal(state.usageKnown, false);
+	assert.equal(state.reasoningReported, false);
+	state = applyUsageEvent(state, known).state;
+	assert.equal(state.usageKnown, true);
+	assert.equal(state.reasoningReported, true);
+	assert.equal(totalUsageTokens(state.tokens), 110);
+});
+
+for (const boundary of ["older step", "retry"]) {
+	test(`F5 replacement retains unknown metadata from an actually retained ${boundary}`, () => {
+		const nextStep = boundary === "older step" ? 2 : 1;
+		const events = [attempt(0, 1, 1, rawUsage({ input: 100, output: 10, total: 1 }))];
+		if (boundary === "retry") events.push(retryStarted(1, 1, 1));
+		events.push(attempt(2, 1, nextStep, rawUsage({ input: 20, output: 2, total: 1 })));
+		events.push(message(3, 1, nextStep, { usage: rawUsage({ input: 50, output: 5, reasoning: 2 }) }));
+		const { state } = applyAll(emptyUsageState(), events);
+		assert.deepEqual(state.tokens, { uncachedInput: 150, cacheRead: 0, cacheWrite: 0, output: 15, reasoning: 2 });
+		assert.equal(state.usageKnown, false);
+		assert.equal(state.reasoningReported, false);
+	});
+}
+
+test("F5 zero-token reasoning replacement distinguishes an omitted field from reported zero", () => {
+	const initial = emptyUsageState();
+	assert.equal(initial.reasoningReported, null);
+	const missing = applyUsageEvent(initial, attempt(0, 1, 1, rawUsage())).state;
+	assert.equal(missing.reasoningReported, false);
+	const reported = applyUsageEvent(missing, message(1, 1, 1, { usage: rawUsage({ reasoning: 0 }) })).state;
+	assert.equal(reported.reasoningReported, true);
+	assert.equal(reported.usageKnown, true);
+	assert.deepEqual(reported.tokens, missing.tokens);
+	const omittedAgain = applyUsageEvent(reported, message(2, 1, 1, { usage: rawUsage() })).state;
+	assert.equal(omittedAgain.reasoningReported, false);
+});
+
+test("F5 inherited incomplete and malformed samples do not contaminate own replacement metadata", () => {
+	const { state } = applyAll(emptyUsageState(2), [
+		message(0, 1, 1, { usage: rawUsage({ input: -1 }) }),
+		attempt(1, 1, 1, rawUsage({ input: 9_000, total: 1 })),
+		attempt(2, 2, 1, rawUsage({ input: 100, output: 10, total: 1 })),
+		message(3, 2, 1, { usage: rawUsage({ input: 200, output: 20, reasoning: 0 }) })
+	]);
+	assert.deepEqual(state.tokens, { uncachedInput: 200, cacheRead: 0, cacheWrite: 0, output: 20, reasoning: 0 });
+	assert.equal(state.usageKnown, true);
+	assert.equal(state.reasoningReported, true);
+});
+
+test("F5 malformed and overflow failures stay explicitly unknown after a valid later sample", () => {
+	const malformed = applyUsageEvent(emptyUsageState(), message(0, 1, 1, { usage: rawUsage({ input: -1 }) })).state;
+	const repairedPayload = applyUsageEvent(malformed, message(1, 1, 1, { usage: rawUsage({ input: 1, reasoning: 0 }) })).state;
+	assert.equal(repairedPayload.usageKnown, false, "a non-normalizable event is not a removable contribution");
+	const huge = applyUsageEvent(emptyUsageState(), message(0, 1, 1, {
+		usage: rawUsage({ input: Number.MAX_SAFE_INTEGER, reasoning: 0 })
+	})).state;
+	const overflow = applyUsageEvent(huge, message(1, 1, 2, { usage: rawUsage({ input: 1, reasoning: 0 }) }));
+	assert.equal(overflow.malformed, true);
+	const later = applyUsageEvent(overflow.state, message(2, 1, 2, { usage: rawUsage({ reasoning: 0 }) })).state;
+	assert.equal(later.usageKnown, false);
+	assert.equal(later.tokens.uncachedInput, Number.MAX_SAFE_INTEGER);
+});
+
+test("F5 serialized usage state preserves retained and replaceable metadata", () => {
+	const prefix = [
+		message(0, 1, 1, { usage: rawUsage({ input: 50, output: 5, reasoning: 0 }) }),
+		attempt(1, 1, 2, rawUsage({ input: 100, output: 10, total: 1 }))
+	];
+	const replacement = message(2, 1, 2, { usage: rawUsage({ input: 200, output: 20, reasoning: 5 }) });
+	const stored = JSON.parse(JSON.stringify(applyAll(emptyUsageState(), prefix).state));
+	const resumed = applyUsageEvent(stored, replacement).state;
+	const replayed = applyAll(emptyUsageState(), [...prefix, replacement]).state;
+	assert.deepEqual(resumed, replayed);
+	assert.equal(resumed.usageKnown, true);
+	assert.equal(resumed.reasoningReported, true);
+	assert.equal(totalUsageTokens(resumed.tokens), 275);
+});

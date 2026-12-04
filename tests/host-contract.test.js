@@ -24,7 +24,7 @@ function makeSchemaStub() {
 	};
 }
 
-function loadHostApplyFromSource() {
+function loadHostApplyFromSource(overrides = {}) {
 	const z = Object.fromEntries(["object", "boolean", "array", "natural", "dict", "any", "string", "union", "const"].map((key) => [key, makeSchemaStub]));
 	const zod = Object.fromEntries(["object", "number", "boolean", "array", "enum", "string"].map((key) => [key, makeSchemaStub]));
 	const executableSource = source
@@ -53,7 +53,8 @@ function loadHostApplyFromSource() {
 		setTimeout,
 		clearTimeout,
 		process: { env: {} },
-		fetch: (...args) => globalThis.fetch(...args)
+		fetch: (...args) => globalThis.fetch(...args),
+		...overrides
 	};
 	vm.runInNewContext(executableSource, context, { filename: "lib/index.js" });
 	return context.__applyHostForTest;
@@ -352,7 +353,7 @@ test("projection exposes period configuration and invalidates old cached prices"
 	assert.match(source, /peakHours: \[\.\.\.peakHours\]/);
 	assert.match(source, /publicHolidaySpans: holidaySpansForClient\(\)/);
 	assert.match(source, /publicHolidaySpans: zod\.array/);
-	assert.match(source, /stateVersion: 9/);
+	assert.match(source, /stateVersion: 10/);
 	assert.match(source, /const transition = applyUsageEvent\(state\.usage, event\);/);
 });
 
@@ -420,7 +421,7 @@ test("Host replay prices a 2027 weekday holiday at valley and publishes its loca
 		}
 	};
 	const rebuilt = projection.apply(projection.init(undefined, 0), event);
-	assert.equal(projection.stateVersion, 9);
+	assert.equal(projection.stateVersion, 10);
 	assert.equal(rebuilt.cumulative.CNY, 1);
 	assert.equal(rebuilt.today.CNY, 1);
 	assert.notEqual(rebuilt.cumulative.CNY, costOf({ uncachedInputTokens: 1_000_000 }, "deepseek-flash", "peak", ["CNY"], undefined, eventTime).CNY);
@@ -636,7 +637,7 @@ test("billingLedger counts own attempt/retry usage and excludes inherited histor
 	assert.equal(state.today.CNY, firstCost.CNY + replacedCost.CNY);
 	assert.equal(state.pricingKnown, true);
 	assert.equal(state.usage.usageKnown, true);
-	assert.equal(projection.stateVersion, 9);
+	assert.equal(projection.stateVersion, 10);
 	if (hasRealWireSchema) assert.deepEqual(projection.stateSchema.parse(state), state);
 });
 
@@ -655,12 +656,21 @@ test("the state-version bump refolds the unchanged 0.9.0 Session before continua
 		assert.equal(saved.key, projection.key);
 		assert.equal(saved.key, "billingLedger");
 		assert.equal(saved.stateVersion, 8);
-		assert.equal(projection.stateVersion, 9);
+		assert.equal(projection.stateVersion, 10);
 		assert.notEqual(saved.stateVersion, projection.stateVersion);
 
 		let rebuilt = projection.init(undefined, fixture.session.inheritedEventCount);
 		for (const event of fixture.session.events) rebuilt = projection.apply(rebuilt, event);
-		assert.equal(JSON.stringify(rebuilt), JSON.stringify(saved.state));
+		// The historical fixture remains the original v8 snapshot. The refold
+		// adds internal counters while preserving every field it already stored.
+		const { unpricedSampleCount, ...legacyState } = JSON.parse(JSON.stringify(rebuilt));
+		const { incompleteSampleCount, unreportedReasoningSampleCount, usageFatal, ...legacyUsage } = legacyState.usage;
+		assert.deepEqual({ ...legacyState, usage: legacyUsage }, saved.state);
+		assert.equal(unpricedSampleCount, 0);
+		assert.equal(incompleteSampleCount, 0);
+		assert.equal(unreportedReasoningSampleCount, 1, "the historical sample omitted reasoningTokens");
+		assert.equal(usageFatal, false);
+		if (hasRealWireSchema) assert.deepEqual(projection.stateSchema.parse(rebuilt), rebuilt);
 
 		const continued = projection.apply(rebuilt, fixture.session.nextEvent);
 		assert.equal(continued.usage.tokens.uncachedInput, saved.state.usage.tokens.uncachedInput + 400);
@@ -945,6 +955,181 @@ test("Local Today resolves a complete replacement from an unpriced attempt to a 
 	assert.equal(body.result.value.status, "ready");
 	assert.equal(body.result.value.currentSession.status, "ready");
 	assert.ok(body.result.value.currentSession.totals.CNY > 0);
+});
+
+for (const [label, attributable, earlierUsage, finalUsage] of [
+	["price attribution", false, { inputTokens: 100, outputTokens: 10, reasoningTokens: 0 }, { inputTokens: 100, outputTokens: 10, reasoningTokens: 0 }],
+	["usage completeness", true, { inputTokens: 100, outputTokens: 10, reasoningTokens: 0, totalTokens: 1 }, { inputTokens: 100, outputTokens: 10, reasoningTokens: 0, totalTokens: 110 }],
+	["reasoning presence", true, { inputTokens: 100, outputTokens: 10 }, { inputTokens: 100, outputTokens: 10, reasoningTokens: 0 }],
+	["all three flags", false, { inputTokens: 100, outputTokens: 10, totalTokens: 1 }, { inputTokens: 200, outputTokens: 20, reasoningTokens: 5, totalTokens: 220 }]
+]) {
+	test(`F5 Host and persisted projection recover ${label} after authoritative replacement`, async () => {
+		const eventTime = Date.now();
+		const events = attributable ? [treeRequestHeader(0, eventTime)] : [];
+		events.push(treeAttempt(1, eventTime, earlierUsage));
+		const replacement = treeMessage(2, eventTime, finalUsage);
+		const projection = await makeBillingProjection({ usdEnabled: true, peakHours: DOCUMENTED_PEAK_HOURS });
+		let before = projection.init();
+		for (const event of events) before = projection.apply(before, event);
+		const restored = JSON.parse(JSON.stringify(before));
+		const state = projection.apply(restored, replacement);
+		const expectedCost = treeCost(finalUsage, eventTime);
+		assert.equal(state.pricingKnown, true);
+		assert.equal(state.usage.usageKnown, true);
+		assert.equal(state.usage.reasoningReported, true);
+		assert.equal(state.cumulative.CNY, expectedCost.CNY);
+		assert.equal(state.cumulative.USD, expectedCost.USD);
+		assert.equal(state.usage.tokens.uncachedInput, finalUsage.inputTokens);
+		assert.equal(state.usage.tokens.output, finalUsage.outputTokens);
+		assert.equal(state.usage.tokens.reasoning, finalUsage.reasoningTokens);
+		const view = projection.wire.view(state);
+		assert.equal(view.usageKnown, true);
+		assert.equal(view.reasoningReported, true);
+		assert.equal(Object.hasOwn(view, "unpricedSampleCount"), false, "internal contribution counters stay off the wire");
+		if (hasRealWireSchema) {
+			assert.deepEqual(projection.stateSchema.parse(state), state);
+			assert.deepEqual(projection.wire.viewSchema.parse(view), view);
+		}
+		let replayed = projection.init();
+		for (const event of [...events, replacement]) replayed = projection.apply(replayed, event);
+		assert.deepEqual(JSON.parse(JSON.stringify(state)), JSON.parse(JSON.stringify(replayed)));
+		assert.equal(projection.stateVersion, 10, "v9 snapshots must refold their retained contributions");
+
+		const snapshot = treeSnapshot(`f5-recovery-${label}`, 0, [...events, replacement]);
+		const route = await makeUsageScopesRoute(makeTreeSessionQuery([snapshot]), makeTreeSubagents([]));
+		const value = await readUsageScopes(route, snapshot.session.id);
+		for (const scope of [value.session, value.tree, value.local]) {
+			assert.equal(scope.status, "ready");
+			assert.equal(scope.pricingKnown, true);
+			assert.equal(scope.usageKnown, true);
+			assert.equal(scope.reasoningReported, true);
+		}
+		assert.equal(value.session.cumulative.CNY, expectedCost.CNY);
+		assert.equal(value.tree.cumulative.CNY, expectedCost.CNY);
+		assert.equal(value.local.today.CNY, expectedCost.CNY);
+		assert.deepEqual(value.session.tokens, state.usage.tokens);
+	});
+}
+
+test("F5 known-to-unknown price and usage replacements remain unknown until their slot is corrected", async () => {
+	const eventTime = Date.now();
+	const knownUsage = { inputTokens: 100, outputTokens: 10, reasoningTokens: 0, totalTokens: 110 };
+	const events = [treeMessage(0, eventTime, knownUsage)];
+	const projection = await makeBillingProjection({ peakHours: DOCUMENTED_PEAK_HOURS });
+	let state = projection.apply(projection.init(), events[0]);
+	const unknown = treeMessage(1, eventTime, { inputTokens: 100, outputTokens: 10, totalTokens: 1 }, "unpriced-test-model");
+	for (const [event, expected] of [[unknown, false], [treeMessage(2, eventTime, knownUsage), true]]) {
+		events.push(event);
+		state = projection.apply(state, event);
+		assert.equal(state.pricingKnown, expected);
+		assert.equal(state.usage.usageKnown, expected);
+		assert.equal(state.usage.reasoningReported, expected);
+		const snapshot = treeSnapshot("f5-known-unknown-known", 0, [...events]);
+		const route = await makeUsageScopesRoute(makeTreeSessionQuery([snapshot]), makeTreeSubagents([]));
+		const value = await readUsageScopes(route, snapshot.session.id);
+		for (const scope of [value.session, value.tree, value.local]) {
+			assert.equal(scope.pricingKnown, expected);
+			assert.equal(scope.usageKnown, expected);
+			assert.equal(scope.reasoningReported, expected);
+		}
+	}
+	assert.equal(state.cumulative.CNY, treeCost(knownUsage, eventTime).CNY);
+});
+
+for (const boundary of ["older step", "retry"]) {
+	test(`F5 Host and projection preserve unknown metadata and additive cost for a retained ${boundary}`, async () => {
+		const eventTime = Date.now();
+		const nextStep = boundary === "older step" ? 2 : 1;
+		const events = [treeAttempt(0, eventTime, { inputTokens: 100, outputTokens: 10, totalTokens: 1 })];
+		if (boundary === "retry") events.push(treeRetryStarted(1, eventTime));
+		events.push(treeAttempt(2, eventTime, { inputTokens: 200, outputTokens: 20, totalTokens: 1 }, 1, nextStep));
+		const finalUsage = { inputTokens: 300, outputTokens: 30, reasoningTokens: 5 };
+		events.push(treeMessage(3, eventTime, finalUsage, "deepseek-flash", 1, nextStep));
+		const projection = await makeBillingProjection({ peakHours: DOCUMENTED_PEAK_HOURS });
+		let state = projection.init();
+		for (const event of events) state = projection.apply(state, event);
+		assert.equal(state.usage.tokens.uncachedInput, 400);
+		assert.equal(state.usage.tokens.output, 40);
+		assert.equal(state.pricingKnown, false);
+		assert.equal(state.usage.usageKnown, false);
+		assert.equal(state.usage.reasoningReported, false);
+		assert.equal(state.cumulative.CNY, treeCost(finalUsage, eventTime).CNY, "the priced retained contribution remains in the known subtotal");
+		const snapshot = treeSnapshot(`f5-retained-${boundary}`, 0, events);
+		const route = await makeUsageScopesRoute(makeTreeSessionQuery([snapshot]), makeTreeSubagents([]));
+		const value = await readUsageScopes(route, snapshot.session.id);
+		for (const scope of [value.session, value.tree, value.local]) {
+			assert.equal(scope.pricingKnown, false);
+			assert.equal(scope.usageKnown, false);
+			assert.equal(scope.reasoningReported, false);
+		}
+		assert.equal(value.session.cumulative.CNY, state.cumulative.CNY);
+		assert.deepEqual(value.session.tokens, state.usage.tokens);
+	});
+}
+
+test("F5 fork recovery excludes inherited malformed and incomplete contributions from Tree and Local Today", async () => {
+	const eventTime = Date.now();
+	const root = treeSnapshot("f5-fork-root", 0, []);
+	const finalUsage = { inputTokens: 200, outputTokens: 20, reasoningTokens: 5 };
+	const child = treeSnapshot("f5-fork-child", 2, [
+		treeMessage(0, eventTime, { inputTokens: -1, outputTokens: 0 }),
+		treeAttempt(1, eventTime, { inputTokens: 9_000, outputTokens: 900, totalTokens: 1 }),
+		treeAttempt(2, eventTime, { inputTokens: 100, outputTokens: 10, totalTokens: 1 }),
+		treeMessage(3, eventTime, finalUsage)
+	]);
+	const route = await makeUsageScopesRoute(makeTreeSessionQuery([root, child]), makeTreeSubagents([
+		{ kind: "child", id: child.session.id, parentId: root.session.id, depth: 1, mode: "one-shot", activity: "inactive", hasChildren: false }
+	]));
+	const value = await readUsageScopes(route, root.session.id);
+	for (const scope of [value.tree, value.local]) {
+		assert.equal(scope.status, "ready");
+		assert.equal(scope.pricingKnown, true);
+		assert.equal(scope.usageKnown, true);
+		assert.equal(scope.reasoningReported, true);
+	}
+	assert.equal(value.tree.tokens.uncachedInput, 200);
+	assert.equal(value.tree.subagentsAggregate.cumulative.CNY, treeCost(finalUsage, eventTime).CNY);
+	assert.equal(value.local.today.CNY, treeCost(finalUsage, eventTime).CNY);
+});
+
+test("F5 zero-token reasoning-only replacement changes the wire validity signal without changing money", async () => {
+	const eventTime = Date.now();
+	const projection = await makeBillingProjection();
+	let before = projection.apply(projection.init(), treeRequestHeader(0, eventTime));
+	before = projection.apply(before, treeAttempt(1, eventTime, { inputTokens: 0, outputTokens: 0 }));
+	const after = projection.apply(JSON.parse(JSON.stringify(before)), treeMessage(2, eventTime, { inputTokens: 0, outputTokens: 0, reasoningTokens: 0 }));
+	const beforeView = projection.wire.view(before);
+	const afterView = projection.wire.view(after);
+	assert.equal(beforeView.pricingKnown, true);
+	assert.equal(afterView.pricingKnown, true);
+	assert.equal(beforeView.usageKnown, true);
+	assert.equal(afterView.usageKnown, true);
+	assert.equal(beforeView.reasoningReported, false);
+	assert.equal(afterView.reasoningReported, true);
+	assert.deepEqual(afterView.cumulative, beforeView.cumulative);
+	assert.deepEqual(after.usage.tokens, before.usage.tokens);
+	if (hasRealWireSchema) assert.deepEqual(projection.wire.viewSchema.parse(afterView), afterView);
+});
+
+test("F5 a retained older-day unknown does not prevent Local Today replacement recovery", async () => {
+	const eventTime = Date.now();
+	const finalUsage = { inputTokens: 200, outputTokens: 20, reasoningTokens: 0 };
+	const snapshot = treeSnapshot("f5-older-day-unknown", 0, [
+		treeAttempt(0, eventTime - 36 * 60 * 60 * 1000, { inputTokens: 100, outputTokens: 10, totalTokens: 1 }),
+		treeRequestHeader(1, eventTime),
+		treeAttempt(2, eventTime, { ...finalUsage, totalTokens: 1 }, 1, 2),
+		treeMessage(3, eventTime, finalUsage, "deepseek-flash", 1, 2)
+	]);
+	const route = await makeUsageScopesRoute(makeTreeSessionQuery([snapshot]), makeTreeSubagents([]));
+	const value = await readUsageScopes(route, snapshot.session.id);
+	assert.equal(value.session.pricingKnown, false);
+	assert.equal(value.session.usageKnown, false);
+	assert.equal(value.session.reasoningReported, false);
+	assert.equal(value.local.status, "ready");
+	assert.equal(value.local.pricingKnown, true);
+	assert.equal(value.local.usageKnown, true);
+	assert.equal(value.local.reasoningReported, true);
+	assert.equal(value.local.today.CNY, treeCost(finalUsage, eventTime).CNY);
 });
 
 test("an inherited unknown prefix does not contaminate Local Today", async () => {
@@ -1406,7 +1591,7 @@ test("usage scopes marks external and unreadable descendants partial without fab
 	assert.deepEqual(value.tree.subagentsAggregate.cumulative, { CNY: 0, USD: 0 });
 });
 
-test("usage scopes gives partial precedence over unknown pricing", async () => {
+test("usage scopes keeps partial membership separate from observed unknown pricing", async () => {
 	const eventTime = Date.now();
 	const root = treeSnapshot("root-precedence", 0, [treeMessage(0, eventTime, { inputTokens: 100, outputTokens: 10 })]);
 	const unknownChild = treeSnapshot("child-precedence", 0, [treeMessage(0, eventTime, { inputTokens: 500, outputTokens: 50 }, "unpriced-test-model")]);
@@ -3014,7 +3199,7 @@ test("disabled balance view exposes only a boolean and the endpoint never reache
 	await applyHost(ctx, { enableCost: true, cnyEnabled: true, balance: { enabled: false } });
 	const view = projections[0].wire.view(projections[0].init());
 	assert.equal(view.balanceEnabled, false);
-	assert.equal(projections[0].stateVersion, 9);
+	assert.equal(projections[0].stateVersion, 10);
 	const response = await makeRpcRequest(route, VALID_BALANCE_RPC);
 	assert.equal((await response.json()).result.value.enabled, false);
 });
@@ -3268,4 +3453,754 @@ test("invalid balance values are rejected without changing valid currency values
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
+});
+
+test("F2/F3 descendant validity excludes the root and remains independent of partial membership", async (t) => {
+	const eventTime = Date.now();
+	const states = ["priced", "unpriced", "malformed"];
+	const usageFor = (state) => ({ inputTokens: state === "malformed" ? -1 : 1_000_000, outputTokens: 100_000 });
+	const snapshotFor = (id, state) => treeSnapshot(id, 0, [treeMessage(0, eventTime, usageFor(state), state === "unpriced" ? "unpriced-test-model" : "deepseek-flash")]);
+	for (const rootState of states) {
+		for (const childState of states) {
+			for (const complete of [true, false]) {
+				await t.test(`${rootState} root / ${childState} child / ${complete ? "complete" : "partial"}`, async () => {
+					const root = snapshotFor("root-f23", rootState);
+					const child = snapshotFor("child-f23", childState);
+					const rows = [{ kind: "child", id: "child-f23", parentId: "root-f23", depth: 1, mode: "one-shot", activity: "inactive", hasChildren: false }];
+					if (!complete) rows.push({ kind: "child", id: "external-f23", parentId: "root-f23", depth: 1, mode: "external", activity: "inactive", hasChildren: false });
+					const route = await makeUsageScopesRoute(makeTreeSessionQuery([root, child]), makeTreeSubagents(rows));
+					const { tree, session } = await readUsageScopes(route, "root-f23");
+					const childPricingKnown = childState === "priced";
+					const childUsageKnown = childState !== "malformed";
+					assert.equal(tree.complete, complete);
+					assert.equal(tree.hasDescendants, true);
+					assert.equal(tree.subagentsAggregate.pricingKnown, childPricingKnown);
+					assert.equal(tree.subagentsAggregate.usageKnown, childUsageKnown);
+					assert.equal(tree.subagentsAggregate.status, childState !== "priced" ? "unknown" : complete ? "ready" : "partial");
+					assert.equal(tree.observedPricingKnown, rootState === "priced" && childPricingKnown);
+					assert.equal(tree.observedUsageKnown, rootState !== "malformed" && childUsageKnown);
+					assert.equal(tree.pricingKnown, complete && tree.observedPricingKnown);
+					assert.equal(tree.usageKnown, complete && tree.observedUsageKnown);
+					assert.equal(tree.status, !complete ? "partial" : tree.observedPricingKnown && tree.observedUsageKnown ? "ready" : "unknown");
+					const childMoney = childPricingKnown ? treeCost(usageFor(childState), eventTime) : { CNY: 0, USD: 0 };
+					for (const currency of ["CNY", "USD"]) {
+						assert.equal(tree.subagentsAggregate.cumulative[currency], childMoney[currency]);
+						assert.equal(tree.subagentsAggregate.today[currency], childMoney[currency]);
+						assert.equal(tree.cumulative[currency], session.cumulative[currency] + childMoney[currency]);
+					}
+				});
+			}
+		}
+	}
+});
+
+test("F2/F3 empty membership remains distinct from unknown membership with an unpriced root", async () => {
+	const root = treeSnapshot("root-f23-empty", 0, [treeMessage(0, Date.now(), { inputTokens: 100 }, "unpriced-test-model")]);
+	for (const rows of [[], [{ kind: "diagnostic", id: "unknown-child", parentId: root.session.id, depth: 1, reason: "corrupt" }]]) {
+		const route = await makeUsageScopesRoute(makeTreeSessionQuery([root]), makeTreeSubagents(rows));
+		const { tree } = await readUsageScopes(route, root.session.id);
+		assert.equal(tree.hasDescendants, rows.length === 0 ? false : null);
+		assert.equal(tree.complete, rows.length === 0);
+		assert.equal(tree.subagentsAggregate.status, rows.length === 0 ? "ready" : "unknown");
+		assert.equal(tree.subagentsAggregate.pricingKnown, true);
+		assert.equal(tree.subagentsAggregate.usageKnown, true);
+		assert.equal(tree.observedPricingKnown, false);
+	}
+});
+
+test("F2/F3 a known child subtotal does not hide an unpriced nested descendant", async () => {
+	const eventTime = Date.now();
+	const root = treeSnapshot("root-f23-nested", 0, []);
+	const child = treeSnapshot("child-f23-nested", 0, [treeMessage(0, eventTime, { inputTokens: 1_000_000, outputTokens: 100_000 })]);
+	const nested = treeSnapshot("nested-f23", 0, [treeMessage(0, eventTime, { inputTokens: 500, outputTokens: 50 }, "unpriced-test-model")]);
+	const rows = [
+		{ kind: "child", id: child.session.id, parentId: root.session.id, depth: 1, mode: "one-shot", activity: "inactive", hasChildren: true },
+		{ kind: "child", id: nested.session.id, parentId: child.session.id, depth: 2, mode: "one-shot", activity: "inactive", hasChildren: false },
+		{ kind: "child", id: "external-f23-nested", parentId: root.session.id, depth: 1, mode: "external", activity: "inactive", hasChildren: false }
+	];
+	const route = await makeUsageScopesRoute(makeTreeSessionQuery([root, child, nested]), makeTreeSubagents(rows));
+	const { tree } = await readUsageScopes(route, root.session.id);
+	assert.equal(tree.complete, false);
+	assert.equal(tree.status, "partial");
+	assert.equal(tree.subagentsAggregate.status, "unknown");
+	assert.equal(tree.subagentsAggregate.pricingKnown, false);
+	assert.equal(tree.subagentsAggregate.usageKnown, true);
+	assert.equal(tree.observedPricingKnown, false);
+	assert.equal(tree.observedUsageKnown, true);
+	assert.equal(tree.subagentsAggregate.tokens.uncachedInput, 1_000_500);
+	assert.deepEqual(tree.subagentsAggregate.cumulative, treeCost({ inputTokens: 1_000_000, outputTokens: 100_000 }, eventTime));
+});
+
+function makeUsageDeadlineClock() {
+	let now = 0;
+	let nextId = 0;
+	const timers = new Map();
+	return {
+		setTimeout(callback, delay) {
+			const id = ++nextId;
+			timers.set(id, { callback, at: now + delay });
+			return id;
+		},
+		clearTimeout(id) { timers.delete(id); },
+		advance(milliseconds) {
+			const target = now + milliseconds;
+			while (true) {
+				const due = [...timers].filter(([, timer]) => timer.at <= target).sort((a, b) => a[1].at - b[1].at)[0];
+				if (!due) break;
+				timers.delete(due[0]);
+				now = due[1].at;
+				due[1].callback();
+			}
+			now = target;
+		},
+		get pending() { return timers.size; }
+	};
+}
+
+const flushUsageWork = () => new Promise((resolve) => setImmediate(resolve));
+
+async function makeBoundedUsageHarness(sessionQuery, subagents = makeTreeSubagents([])) {
+	const clock = makeUsageDeadlineClock();
+	const routes = new Map();
+	const disposers = [];
+	const connectionCtx = {
+		connection: { fetch: { register(route) { routes.set(route.path, route); return () => {}; } } },
+		get(name) {
+			if (name === "sessionQuery") return sessionQuery;
+			if (name === "subagents") return subagents;
+			return undefined;
+		},
+		effect(effect) {
+			const dispose = effect();
+			if (typeof dispose === "function") disposers.push(dispose);
+		}
+	};
+	await loadHostApplyFromSource({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout })({
+		sessionProjections: { register() {} },
+		inject(_dependencies, callback) { callback(connectionCtx); }
+	}, {
+		enableCost: true,
+		cnyEnabled: true,
+		usdEnabled: true,
+		peakHours: DOCUMENTED_PEAK_HOURS,
+		balance: { enabled: false }
+	});
+	let requestNumber = 0;
+	return {
+		clock,
+		dispose() { for (const dispose of disposers.splice(0)) dispose(); },
+		async read(mode, { force = false, signal, sessionId = "bounded-root" } = {}) {
+			const endpoint = mode === "daily" ? "getSessionDailyCost" : "getUsageScopes";
+			const scopes = Array.isArray(mode) ? mode : mode === "fast" ? ["session", "tree"] : ["session", "tree", "local"].includes(mode) ? [mode] : undefined;
+			const response = await makeRpcRequest(routes.get(`/api/usage-scope/${endpoint}`), {
+				type: "client-request",
+				rpcId: `bounded-usage-${++requestNumber}`,
+				method: `usage-scope/${endpoint}`,
+				payload: { force, timeZone: "Europe/Paris", sessionId, ...(scopes ? { scopes } : {}) }
+			}, endpoint, signal);
+			assert.equal(response.status, 200);
+			const body = await response.json();
+			assert.equal(body.result.ok, true);
+			return body.result.value;
+		}
+	};
+}
+
+function assertUsageReady(value, mode) {
+	if (mode === "daily") assert.equal(value.status, "ready");
+	else if (["session", "tree", "local"].includes(mode)) {
+		assert.equal(value[mode].status, "ready");
+		for (const other of ["session", "tree", "local"]) if (other !== mode) assert.equal(value[other], null);
+	} else {
+		assert.equal(value.session.status, "ready");
+		assert.equal(value.tree.status, "ready");
+		if (mode === "full") assert.equal(value.local.status, "ready");
+	}
+}
+
+function assertUsageUnavailable(value, mode) {
+	if (mode === "daily") assert.equal(value.status, "unavailable");
+	else if (["session", "tree", "local"].includes(mode)) {
+		assert.equal(value[mode].status, "unavailable");
+		for (const other of ["session", "tree", "local"]) if (other !== mode) assert.equal(value[other], null);
+	} else {
+		assert.equal(value.session.status, "unavailable");
+		assert.equal(value.tree.status, "unavailable");
+		if (mode === "fast") assert.equal(value.local, null);
+		else assert.equal(value.local.status, "unavailable");
+	}
+}
+
+function boundedUsageSnapshot(id, inputTokens = 100) {
+	return treeSnapshot(id, 0, [treeMessage(0, Date.now(), { inputTokens, outputTokens: 10 })]);
+}
+
+test("usage deadline bounds every dependency and fences late results on split and legacy routes", async (t) => {
+	const scenarios = [
+		["session", "root"], ["tree", "root"], ["tree", "discovery"], ["tree", "child"],
+		["fast", "root"], ["full", "root"],
+		["fast", "discovery"], ["full", "discovery"],
+		["fast", "child"], ["full", "child"],
+		["local", "list"], ["full", "list"], ["daily", "list"],
+		["local", "read"], ["full", "read"], ["daily", "read"],
+		["local", "observation"], ["full", "observation"], ["daily", "observation"]
+	];
+	for (const [index, [mode, dependency]] of scenarios.entries()) {
+		await t.test(`${mode}: never-settling ${dependency}`, async () => {
+			const snapshots = [boundedUsageSnapshot("bounded-root"), boundedUsageSnapshot("bounded-child"), boundedUsageSnapshot("bounded-outside")];
+			const byId = new Map(snapshots.map((snapshot) => [snapshot.session.id, snapshot]));
+			const pending = deferred();
+			const signals = [];
+			const disposals = new Map();
+			let blocked = true;
+			let blockedCalls = 0;
+			let calls = 0;
+			const blockedRead = () => { blockedCalls += 1; return pending.promise; };
+			const lease = (id, suffix) => ({
+				header: { id }, inheritedEventCount: 0, events: byId.get(id).events,
+				[Symbol.dispose]() { disposals.set(`${id}-${suffix}`, (disposals.get(`${id}-${suffix}`) ?? 0) + 1); }
+			});
+			const query = {
+				listSessions(signal) {
+					calls += 1;
+					assert.ok(signal instanceof AbortSignal);
+					signals.push(signal);
+					return blocked && dependency === "list" ? blockedRead() : snapshots.map((snapshot) => ({ header: snapshot.session }));
+				},
+				readSession(...args) {
+					calls += 1;
+					assert.equal(args.length, 1, "readSession has no supported signal parameter");
+					const [id] = args;
+					const block = dependency === "root" && id === "bounded-root"
+						|| dependency === "child" && id === "bounded-child"
+						|| dependency === "read" && id === "bounded-outside";
+					return blocked && block ? blockedRead() : byId.get(id);
+				}
+			};
+			if (dependency === "observation") query.observeSession = (id, options) => {
+				calls += 1;
+				assert.equal(options.projectionMode, "none");
+				assert.ok(options.signal instanceof AbortSignal);
+				signals.push(options.signal);
+				return blocked && id === "bounded-outside" ? blockedRead() : lease(id, blocked ? "early" : "healthy");
+			};
+			const subagents = {
+				listDescendants(id, signal) {
+					calls += 1;
+					assert.equal(id, "bounded-root");
+					assert.ok(signal instanceof AbortSignal);
+					signals.push(signal);
+					if (blocked && dependency === "discovery") return blockedRead();
+					return dependency === "child" ? [{ kind: "child", id: "bounded-child", mode: "one-shot" }] : [];
+				}
+			};
+			const harness = await makeBoundedUsageHarness(query, subagents);
+			let settled = false;
+			const first = harness.read(mode).then((value) => { settled = true; return value; });
+			await flushUsageWork();
+			assert.equal(blockedCalls, 1);
+			assert.equal(harness.clock.pending, 1);
+			harness.clock.advance(54_999);
+			await flushUsageWork();
+			assert.equal(settled, false);
+			harness.clock.advance(1);
+			await flushUsageWork();
+			assert.equal(settled, true, "Host deadline settles before the client's 60-second deadline");
+			assertUsageUnavailable(await first, mode);
+			assert.equal(harness.clock.pending, 0);
+			assert.ok(signals.every((signal) => signal.aborted));
+			for (const count of disposals.values()) assert.equal(count, 1);
+
+			blocked = false;
+			const healthy = await harness.read(mode);
+			assertUsageReady(healthy, mode);
+			const callsAfterRecovery = calls;
+			if (dependency === "observation" && mode !== "full") pending.resolve(lease("bounded-outside", "late"));
+			else if (dependency === "observation") pending.reject(new Error("late observation failure"));
+			else if (index % 2 === 0) pending.reject(new Error("private delayed dependency failure"));
+			else if (dependency === "root" || dependency === "child" || dependency === "read") {
+				pending.resolve(boundedUsageSnapshot(dependency === "root" ? "bounded-root" : dependency === "child" ? "bounded-child" : "bounded-outside", 900_000));
+			} else pending.resolve([]);
+			await flushUsageWork();
+			assert.deepEqual(await harness.read(mode), healthy, "late work cannot overwrite the healthy cache");
+			assert.equal(calls, callsAfterRecovery, "late work cannot resume additional reads or replace current cache ownership");
+			if (dependency === "observation" && mode !== "full") assert.equal(disposals.get("bounded-outside-late"), 1);
+			for (const count of disposals.values()) assert.equal(count, 1);
+			harness.dispose();
+		});
+	}
+});
+
+test("usage cancellation releases the last waiter and permits a fresh retry without settling old I/O", async (t) => {
+	for (const mode of ["fast", "local", "full", "daily"]) {
+		for (const force of [false, true]) await t.test(`${mode}, force=${force}`, async () => {
+			const root = boundedUsageSnapshot("bounded-root");
+			const old = deferred();
+			let calls = 0;
+			const blockedRead = () => ++calls === 1 ? old.promise : mode === "local" || mode === "daily" ? [{ header: root.session }] : root;
+			const query = {
+				listSessions: mode === "local" || mode === "daily" ? blockedRead : () => [{ header: root.session }],
+				readSession: mode === "fast" || mode === "full" ? blockedRead : () => root
+			};
+			const harness = await makeBoundedUsageHarness(query);
+			const controller = new AbortController();
+			const first = harness.read(mode, { signal: controller.signal });
+			await flushUsageWork();
+			assert.equal(calls, 1);
+			controller.abort();
+			assertUsageUnavailable(await first, mode);
+			assert.equal(harness.clock.pending, 0);
+			const recovered = await harness.read(mode, { force });
+			assertUsageReady(recovered, mode);
+			assert.equal(calls, 2);
+			old.reject(new Error("late rejected noncooperative read"));
+			await flushUsageWork();
+			assert.deepEqual(await harness.read(mode), recovered);
+			assert.equal(calls, 2);
+			harness.dispose();
+		});
+	}
+});
+
+test("usage joiners share one flight, one abort leaves the other owner alive, and force supersedes it", async (t) => {
+	for (const mode of ["fast", "local", "full", "daily"]) await t.test(mode, async () => {
+		const root = boundedUsageSnapshot("bounded-root");
+		const old = deferred();
+		let calls = 0;
+		const blockedRead = () => ++calls === 1 ? old.promise : mode === "local" || mode === "daily" ? [{ header: root.session }] : root;
+		const query = {
+			listSessions: mode === "local" || mode === "daily" ? blockedRead : () => [{ header: root.session }],
+			readSession: mode === "fast" || mode === "full" ? blockedRead : () => root
+		};
+		const harness = await makeBoundedUsageHarness(query);
+		const controller = new AbortController();
+		const first = harness.read(mode, { signal: controller.signal });
+		let secondSettled = false;
+		const second = harness.read(mode).then((value) => { secondSettled = true; return value; });
+		await flushUsageWork();
+		assert.equal(calls, 1);
+		controller.abort();
+		assertUsageUnavailable(await first, mode);
+		assert.equal(secondSettled, false);
+		assert.equal(harness.clock.pending, 1, "another waiter still owns the original work");
+		const fresh = await harness.read(mode, { force: true });
+		assertUsageReady(fresh, mode);
+		assertUsageUnavailable(await second, mode);
+		assert.equal(calls, 2);
+		old.resolve(mode === "local" || mode === "daily" ? [{ header: root.session }] : boundedUsageSnapshot("bounded-root", 900_000));
+		await flushUsageWork();
+		assert.deepEqual(await harness.read(mode), fresh);
+		assert.equal(calls, 2);
+		assert.equal(harness.clock.pending, 0);
+		harness.dispose();
+	});
+});
+
+test("forced fast and local usage flights complete independently and retain their caches", async () => {
+	const root = boundedUsageSnapshot("bounded-root");
+	const rootRead = deferred();
+	const listing = deferred();
+	let rootCalls = 0;
+	let listCalls = 0;
+	const query = {
+		readSession() { rootCalls += 1; return rootRead.promise; },
+		listSessions() { listCalls += 1; return listing.promise; }
+	};
+	const harness = await makeBoundedUsageHarness(query);
+	const fast = harness.read("fast", { force: true });
+	const local = harness.read("local", { force: true });
+	await flushUsageWork();
+	assert.equal(rootCalls, 1);
+	assert.equal(listCalls, 1);
+	assert.equal(harness.clock.pending, 2);
+	rootRead.resolve(root);
+	listing.resolve([]);
+	const [fastValue, localValue] = await Promise.all([fast, local]);
+	assertUsageReady(fastValue, "fast");
+	assertUsageReady(localValue, "local");
+	assert.deepEqual(await harness.read("fast"), fastValue);
+	assert.deepEqual(await harness.read("local"), localValue);
+	assert.equal(rootCalls, 1);
+	assert.equal(listCalls, 1);
+	assert.equal(harness.clock.pending, 0);
+	harness.dispose();
+});
+
+test("usage flights retain per-key ownership while another root completes", async () => {
+	const pending = deferred();
+	const reads = new Map();
+	const query = {
+		listSessions() { return []; },
+		readSession(id) {
+			reads.set(id, (reads.get(id) ?? 0) + 1);
+			return id === "bounded-root" ? pending.promise : boundedUsageSnapshot(id);
+		}
+	};
+	const harness = await makeBoundedUsageHarness(query);
+	const first = harness.read("fast");
+	await flushUsageWork();
+	assertUsageReady(await harness.read("fast", { sessionId: "another-root" }), "fast");
+	const joined = harness.read("fast");
+	await flushUsageWork();
+	assert.equal(reads.get("bounded-root"), 1);
+	pending.resolve(boundedUsageSnapshot("bounded-root"));
+	assertUsageReady(await first, "fast");
+	assertUsageReady(await joined, "fast");
+	assert.equal(harness.clock.pending, 0);
+	harness.dispose();
+});
+
+test("usage force invalidates related retained full and daily caches without cross-part revision loops", async () => {
+	let inputTokens = 100;
+	const query = {
+		listSessions() { return [{ header: { id: "bounded-root" } }]; },
+		readSession(id) { return boundedUsageSnapshot(id, inputTokens); }
+	};
+	const harness = await makeBoundedUsageHarness(query);
+	await harness.read("full");
+	await harness.read("daily");
+	inputTokens = 200;
+	await harness.read("fast", { force: true });
+	assert.equal((await harness.read("full")).session.tokens.uncachedInput, 200);
+	const daily200 = await harness.read("daily");
+	assert.equal(daily200.currentSession.status, "ready");
+	inputTokens = 300;
+	await harness.read("local", { force: true });
+	assert.equal((await harness.read("full")).local.tokens.uncachedInput, 300);
+	assert.ok((await harness.read("daily")).totals.CNY > daily200.totals.CNY);
+	inputTokens = 400;
+	await harness.read("daily", { force: true });
+	assert.equal((await harness.read("local")).local.tokens.uncachedInput, 400);
+	assert.equal((await harness.read("full")).session.tokens.uncachedInput, 400);
+	inputTokens = 500;
+	await harness.read("full", { force: true });
+	assert.equal((await harness.read("fast")).session.tokens.uncachedInput, 500);
+	assert.equal((await harness.read("local")).local.tokens.uncachedInput, 500);
+	harness.dispose();
+});
+
+test("observation batch ownership releases every lease once on malformed data or thrown processing", async (t) => {
+	for (const failure of ["malformed", "event-getter", "aggregation", "dispose"]) await t.test(failure, async () => {
+		const ids = ["bounded-root", "second", "third"];
+		const disposals = new Map();
+		const query = {
+			listSessions() { return ids.map((id) => ({ header: { id } })); },
+			readSession(id) { return boundedUsageSnapshot(id); },
+			observeSession(id) {
+				const observation = {
+					header: { id }, inheritedEventCount: 0, events: boundedUsageSnapshot(id).events,
+					[Symbol.dispose]() {
+						disposals.set(id, (disposals.get(id) ?? 0) + 1);
+						if (id === "bounded-root" && failure === "dispose") throw new Error("lease release failed");
+					}
+				};
+				if (id === "bounded-root") {
+					if (failure === "malformed") observation.events = null;
+					if (failure === "event-getter") Object.defineProperty(observation, "events", { get() { throw new Error("invalid lease getter"); } });
+					if (failure === "aggregation") observation.events = new Proxy(observation.events, {
+						get(target, key) { if (key === Symbol.iterator) throw new Error("invalid event iterator"); return Reflect.get(target, key); }
+					});
+				}
+				return observation;
+			}
+		};
+		const harness = await makeBoundedUsageHarness(query);
+		assertUsageUnavailable(await harness.read("local"), "local");
+		assert.deepEqual([...disposals].sort(), ids.map((id) => [id, 1]).sort());
+		harness.dispose();
+	});
+});
+
+test("usage teardown cancels observation waits and disposes a late lease exactly once", async () => {
+	const pending = deferred();
+	let signal;
+	let disposals = 0;
+	const query = {
+		listSessions() { return [{ header: { id: "bounded-root" } }]; },
+		readSession(id) { return boundedUsageSnapshot(id); },
+		observeSession(_id, options) { signal = options.signal; return pending.promise; }
+	};
+	const harness = await makeBoundedUsageHarness(query);
+	const request = harness.read("local");
+	await flushUsageWork();
+	assert.equal(signal.aborted, false);
+	harness.dispose();
+	assertUsageUnavailable(await request, "local");
+	assert.equal(signal.aborted, true);
+	assert.equal(harness.clock.pending, 0);
+	pending.resolve({ [Symbol.dispose]() { disposals += 1; } });
+	await flushUsageWork();
+	assert.equal(disposals, 1);
+	harness.dispose();
+	assert.equal(disposals, 1);
+});
+
+function perfOwnedObservation(snapshot, leases) {
+	const owner = { id: snapshot.session.id, released: false, disposeCalls: 0 };
+	leases.push(owner);
+	return {
+		header: snapshot.session,
+		inheritedEventCount: snapshot.inheritedEventCount,
+		events: new Proxy(snapshot.events, {
+			get(target, key, receiver) {
+				assert.equal(owner.released, false, "borrowed events are used only while their observation is owned");
+				return Reflect.get(target, key, receiver);
+			}
+		}),
+		[Symbol.dispose]() { owner.disposeCalls += 1; owner.released = true; }
+	};
+}
+
+function assertPerfLeasesReleased(leases) {
+	for (const lease of leases) {
+		assert.equal(lease.disposeCalls, 1, `${lease.id}: exactly one release`);
+		assert.equal(lease.released, true);
+	}
+}
+
+test("PERF01 every scope selection reads through observation-none and returns only requested scopes", async (t) => {
+	const selections = [["session"], ["tree"], ["local"], ["session", "tree"], ["session", "local"], ["tree", "local"], ["session", "tree", "local"]];
+	for (const scopes of selections) await t.test(scopes.join(","), async () => {
+		const leases = [];
+		const reads = [];
+		let lists = 0;
+		let discoveries = 0;
+		const ids = ["bounded-root", "bounded-child", "bounded-outside"];
+		const query = {
+			listSessions() { lists += 1; return ids.map((id) => ({ header: { id } })); },
+			observeSession(id, options) {
+				reads.push(id);
+				assert.equal(options.projectionMode, "none");
+				assert.ok(options.signal instanceof AbortSignal);
+				return perfOwnedObservation(boundedUsageSnapshot(id), leases);
+			}
+		};
+		const harness = await makeBoundedUsageHarness(query, {
+			listDescendants() {
+				discoveries += 1;
+				assertPerfLeasesReleased(leases);
+				return [{ kind: "child", id: "bounded-child", mode: "one-shot" }];
+			}
+		});
+		const result = await harness.read(scopes);
+		for (const part of ["session", "tree", "local"]) {
+			if (scopes.includes(part)) assert.equal(result[part].status, "ready");
+			else assert.equal(result[part], null);
+		}
+		assert.equal(discoveries, scopes.includes("tree") ? 1 : 0);
+		assert.equal(lists, scopes.includes("local") ? 1 : 0);
+		assert.deepEqual(reads, scopes.includes("local") ? ids : scopes.includes("tree") ? ids.slice(0, 2) : ids.slice(0, 1));
+		assertPerfLeasesReleased(leases);
+		const readCount = reads.length;
+		assert.deepEqual(await harness.read([...scopes].reverse()), result, "selection order shares its canonical cache");
+		assert.equal(reads.length, readCount);
+		harness.dispose();
+		assert.equal(harness.clock.pending, 0);
+	});
+});
+
+test("PERF01 Session publishes and refreshes while Tree root, discovery or child I/O ignores cancellation", async (t) => {
+	for (const site of ["root", "discovery", "child"]) await t.test(site, async () => {
+		const pending = deferred();
+		const leases = [];
+		let issued = false;
+		let discoveryCalls = 0;
+		let blockedSignal;
+		let treeSettled = false;
+		const rows = [{ kind: "child", id: "bounded-child", mode: "continuable" }];
+		const query = {
+			observeSession(id, options) {
+				if (!issued && ((site === "root" && id === "bounded-root") || (site === "child" && id === "bounded-child"))) {
+					issued = true; blockedSignal = options.signal; return pending.promise;
+				}
+				return perfOwnedObservation(boundedUsageSnapshot(id), leases);
+			}
+		};
+		const harness = await makeBoundedUsageHarness(query, {
+			listDescendants(_id, signal) {
+				discoveryCalls += 1;
+				if (!issued && site === "discovery") { issued = true; blockedSignal = signal; return pending.promise; }
+				return rows;
+			}
+		});
+		const controller = new AbortController();
+		const tree = harness.read("tree", { signal: controller.signal }).then((value) => { treeSettled = true; return value; });
+		await flushUsageWork();
+		assert.equal(issued, true);
+		const discoveryBeforeSession = discoveryCalls;
+		assertUsageReady(await harness.read("session"), "session");
+		const session = await harness.read("session", { force: true });
+		assertUsageReady(session, "session");
+		assert.equal(treeSettled, false, "neither Session publication waits for Tree");
+		assert.equal(blockedSignal.aborted, false, "Session force cannot cancel the independent Tree flight");
+		assert.equal(discoveryCalls, discoveryBeforeSession, "Session never asks for membership");
+		controller.abort();
+		assertUsageUnavailable(await tree, "tree");
+		assert.equal(blockedSignal.aborted, true);
+		const healthy = await harness.read("tree", { force: true });
+		assertUsageReady(healthy, "tree");
+		assert.deepEqual(await harness.read("session"), session, "Tree force leaves Session cache untouched");
+		if (site === "discovery") pending.resolve(rows);
+		else pending.resolve(perfOwnedObservation(boundedUsageSnapshot(site === "root" ? "bounded-root" : "bounded-child", 900_000), leases));
+		await flushUsageWork();
+		assert.deepEqual(await harness.read("tree"), healthy, "late Tree work cannot overwrite its healthy successor");
+		assertPerfLeasesReleased(leases);
+		harness.dispose();
+	});
+});
+
+test("PERF01 observation ownership survives cancel, force, deadline and teardown at root and child", async (t) => {
+	for (const [mode, id] of [["session", "bounded-root"], ["tree", "bounded-root"], ["tree", "bounded-child"]]) {
+		for (const action of ["cancel", "force", "deadline", "teardown"]) {
+			for (const late of ["lease", "reject"]) await t.test(`${mode}/${id}/${action}/${late}`, async () => {
+				const pending = deferred();
+				const leases = [];
+				let issued = false;
+				let observedSignal;
+				let calls = 0;
+				const query = {
+					observeSession(readId, options) {
+						calls += 1;
+						if (!issued && readId === id) { issued = true; observedSignal = options.signal; return pending.promise; }
+						return perfOwnedObservation(boundedUsageSnapshot(readId), leases);
+					}
+				};
+				const harness = await makeBoundedUsageHarness(query, makeTreeSubagents([{ kind: "child", id: "bounded-child", mode: "one-shot" }]));
+				const controller = new AbortController();
+				let settled = false;
+				const first = harness.read(mode, { signal: controller.signal }).then((value) => { settled = true; return value; });
+				await flushUsageWork();
+				assert.equal(issued, true);
+				assert.equal(settled, false);
+				let healthy;
+				if (action === "cancel") controller.abort();
+				if (action === "force") healthy = await harness.read(mode, { force: true });
+				if (action === "deadline") {
+					harness.clock.advance(54_999); await flushUsageWork();
+					assert.equal(settled, false);
+					harness.clock.advance(1);
+				}
+				if (action === "teardown") harness.dispose();
+				assertUsageUnavailable(await first, mode);
+				assert.equal(observedSignal.aborted, true);
+				if (action !== "teardown") {
+					healthy ??= await harness.read(mode);
+					assertUsageReady(healthy, mode);
+				}
+				const callsBeforeLate = calls;
+				if (late === "lease") pending.resolve(perfOwnedObservation(boundedUsageSnapshot(id, 900_000), leases));
+				else pending.reject(new Error("late read failed"));
+				await flushUsageWork();
+				assert.equal(calls, callsBeforeLate, "abandoned work does not start more I/O");
+				if (action !== "teardown") assert.deepEqual(await harness.read(mode), healthy);
+				assertPerfLeasesReleased(leases);
+				harness.dispose();
+				assert.equal(harness.clock.pending, 0);
+			});
+		}
+	}
+});
+
+test("PERF01 invalid observations fail closed without fallback and release all root/child leases", async (t) => {
+	for (const site of ["root", "child"]) {
+		for (const failure of ["identity", "inherited", "events", "header-getter", "inherited-getter", "events-getter", "fold", "dispose", "reject"]) {
+			await t.test(`${site}/${failure}`, async () => {
+				const leases = [];
+				let fallbackCalls = 0;
+				const query = {
+					readSession() { fallbackCalls += 1; throw new Error("fallback is forbidden when observation exists"); },
+					observeSession(id) {
+						const failing = id === (site === "root" ? "bounded-root" : "bounded-child");
+						if (failing && failure === "reject") throw new Error("observation failed");
+						const observation = perfOwnedObservation(boundedUsageSnapshot(id), leases);
+						if (failing) {
+							if (failure === "identity") observation.header = { id: "wrong-id" };
+							if (failure === "inherited") observation.inheritedEventCount = -1;
+							if (failure === "events") observation.events = null;
+							for (const [label, key] of [["header-getter", "header"], ["inherited-getter", "inheritedEventCount"], ["events-getter", "events"]]) {
+								if (failure === label) Object.defineProperty(observation, key, { get() { throw new Error("extraction failed"); } });
+							}
+							if (failure === "fold") observation.events = new Proxy(observation.events, {
+								get(target, key, receiver) { if (key === Symbol.iterator) throw new Error("fold failed"); return Reflect.get(target, key, receiver); }
+							});
+							if (failure === "dispose") {
+								const dispose = observation[Symbol.dispose];
+								observation[Symbol.dispose] = () => { dispose(); throw new Error("release failed"); };
+							}
+						}
+						return observation;
+					}
+				};
+				const harness = await makeBoundedUsageHarness(query, makeTreeSubagents([{ kind: "child", id: "bounded-child", mode: "one-shot" }]));
+				const value = await harness.read("fast");
+				assert.equal(value.session.status, site === "root" ? "unavailable" : "ready");
+				assert.equal(value.tree.status, site === "root" ? "unavailable" : "partial");
+				assert.equal(value.tree.diagnostics.unreadable, true);
+				assert.equal(fallbackCalls, 0);
+				assertPerfLeasesReleased(leases);
+				harness.dispose();
+			});
+		}
+	}
+});
+
+test("PERF01 coalesced Session waiters retain one lease until the remaining caller completes", async () => {
+	const pending = deferred();
+	const leases = [];
+	let reads = 0;
+	let signal;
+	const harness = await makeBoundedUsageHarness({
+		observeSession(_id, options) { reads += 1; signal = options.signal; return pending.promise; }
+	});
+	const controller = new AbortController();
+	const cancelled = harness.read("session", { signal: controller.signal });
+	const survivor = harness.read("session");
+	await flushUsageWork();
+	controller.abort();
+	assertUsageUnavailable(await cancelled, "session");
+	assert.equal(signal.aborted, false);
+	assert.equal(reads, 1);
+	pending.resolve(perfOwnedObservation(boundedUsageSnapshot("bounded-root"), leases));
+	assertUsageReady(await survivor, "session");
+	assertPerfLeasesReleased(leases);
+	harness.dispose();
+});
+
+test("PERF01 observation and API-absent fallback preserve complete billing and validity for every contract", async () => {
+	const now = Date.now();
+	const root = treeSnapshot("bounded-root", 1, [
+		treeMessage(0, now, { inputTokens: 999_999, outputTokens: 999 }, "unpriced-inherited-model", 9, 9),
+		treeMessage(1, now, { inputTokens: 500, outputTokens: 50 }, "unpriced-replaced-model"),
+		treeMessage(2, now, { inputTokens: 100, outputTokens: 10, reasoningTokens: 0 })
+	]);
+	const child = treeSnapshot("bounded-child", 0, [treeMessage(0, now, { inputTokens: 200, outputTokens: 20 }, "unpriced-child-model")]);
+	const outside = treeSnapshot("bounded-outside", 0, [treeMessage(0, now, { inputTokens: 300, outputTokens: 30, reasoningTokens: 0 })]);
+	const inheritedOnly = treeSnapshot("inherited-only", 1, [treeMessage(0, now, { inputTokens: 999_999 }, "unpriced-inherited-model")]);
+	const snapshots = [root, child, outside, inheritedOnly];
+	const byId = new Map(snapshots.map((snapshot) => [snapshot.session.id, snapshot]));
+	const leases = [];
+	const rows = [{ kind: "child", id: "bounded-child", mode: "one-shot" }, { kind: "child", id: "external", mode: "external" }];
+	const fallback = await makeBoundedUsageHarness(makeTreeSessionQuery(snapshots), makeTreeSubagents(rows));
+	const observed = await makeBoundedUsageHarness({
+		listSessions() { return snapshots.map((snapshot) => ({ header: snapshot.session })); },
+		observeSession(id) { return perfOwnedObservation(byId.get(id), leases); }
+	}, makeTreeSubagents(rows));
+	const normalize = (value) => { const { generatedAt, fetchedAt, ...billing } = value; return billing; };
+	for (const mode of ["session", "tree", "local", "fast", "full", "daily", ["session", "local"], ["tree", "local"]]) {
+		const left = await fallback.read(mode, { force: true });
+		const right = await observed.read(mode, { force: true });
+		assert.deepEqual(normalize(right), normalize(left), `complete values/validity equality: ${mode}`);
+		assertPerfLeasesReleased(leases);
+	}
+	const value = await observed.read("full");
+	assert.equal(value.session.status, "ready");
+	assert.equal(value.session.tokens.uncachedInput, 100, "replacement and inherited exclusion both survive observation folding");
+	assert.equal(value.tree.status, "partial");
+	assert.equal(value.tree.complete, false);
+	assert.equal(value.tree.diagnostics.external, true);
+	assert.equal(value.tree.observedPricingKnown, false);
+	assert.equal(value.local.status, "unknown");
+	assert.equal(value.local.sessionCount, 3, "inherited-only history is not a fourth contributing Session");
+	assert.equal(value.local.tokens.uncachedInput, 600);
+	fallback.dispose(); observed.dispose();
 });

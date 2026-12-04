@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-03
+
+### Fixed
+
+- Give the billing dock a definite width bounded by the input card, so a new Session without native statistics does not depend on its contained billing text to establish the parent width. Preserve container breakpoints and restore native dock sizing when the plugin is absent.
+- Refresh Session, Subagents and Local Today after usage and Session-removal events, coalesce shared Local Today scans, and reject results from an obsolete date, time zone, or usage generation.
+- Derive Subagents status from descendant usage independently of the coordinator; show incomplete membership separately from unknown observed cost so an unpriced partial tree cannot display a zero amount.
+- Bound Host usage reads to 55 seconds, release cancelled or superseded flights for retry, and prevent late results from entering caches. Dispose observation leases on early exits, failures, and late completion.
+- Recalculate usage completeness, reasoning presence, and price validity when an authoritative sample replaces an earlier sample in the same slot; retain genuinely additive retry contributions.
+
+### Changed
+
+- Publish Session, Subagents and Local Today independently. In two paired runs on 398 fixed Session logs with Local Today running, Session first appeared in 0.74–1.12 s, down from 36.50–37.57 s on the previous implementation. [PERF01 measurements](DEVELOPMENT.md#isolated-performance-measurements)
+- Advance `billingLedger` from state version `9` to `10` to refold persisted events with reversible validity metadata. Expose usage completeness and reasoning presence as nonsecret refresh signals; retain the projection key, public configuration, model rates, calendar, and balance routes.
+- Document the one-minute displayed-usage fallback and synchronize the Chinese README snapshot.
+- Verify early Session publication, switching Sessions during a Tree read, and new-Session footer layout on DSH Desktop `0.2.2-rc.5`. [Validation scope and limits](DEVELOPMENT.md#desktop-validation-scope)
+
 ## [0.10.2] - 2026-11-29
 
 ### Added

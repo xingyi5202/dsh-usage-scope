@@ -6,14 +6,19 @@ import { holidaySpansForClient } from "../lib/billing-calendar/index.js";
 
 const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
 
-function loadBalanceTestApi(reactOverride) {
+function loadBalanceTestApi(reactOverride, initialTime = Date.UTC(2026, 9, 10, 12)) {
 	let clientExports;
+	let testTimeZone = "UTC";
+	const testIntl = Object.create(Intl);
+	testIntl.DateTimeFormat = function (locales, options) {
+		return new Intl.DateTimeFormat(locales, options ?? { timeZone: testTimeZone });
+	};
 	const instrumented = source.replace(
 		"\n\t\tfunction apply(ctx)",
-		"\n\t\texports.__balanceTestApi = { subscribeBalance, refreshBalance, balanceEntries, refreshTasks, selectedProviderFromProjection, invalidateBalanceEntries, invalidateRemovedSessionBalance, BillingStatus, apply, parseUsageScopes, zoneAmountText, compactSingleText, compactPairText, compactAriaLabel, compactSubagentsText, compactSubagentsAriaLabel, cacheHitFromTokens, firstAvailableBalanceCurrency, balanceDisplayStatus, layoutModeForWidth, computeDetailPosition, formatCacheHit, formatTokenCount, zoneTokenRows, ZONE_CSS, ZONE_DOCK_ORDER, usageScopesSnapshot, subscribeUsageScopes, refreshUsageScopesPart, usageScopesEntries, bindBalanceRpc(fn) { callGetBalance = fn; }, bindUsageScopesRpc(fn) { callGetUsageScopes = fn; } };\n\t\tfunction apply(ctx)"
+		"\n\t\texports.__balanceTestApi = { subscribeBalance, refreshBalance, balanceEntries, refreshTasks, selectedProviderFromProjection, invalidateBalanceEntries, invalidateRemovedSessionBalance, BillingStatus, apply, parseUsageScopes, zoneAmountText, compactSingleText, compactPairText, compactAriaLabel, compactSubagentsText, compactSubagentsAriaLabel, cacheHitFromTokens, firstAvailableBalanceCurrency, balanceDisplayStatus, layoutModeForWidth, computeDetailPosition, formatCacheHit, formatTokenCount, zoneTokenRows, ZONE_CSS, ZONE_DOCK_ORDER, usageScopesSnapshot, subscribeUsageScopes, refreshUsageScopesPart, requestUsageScopesRefresh, usageScopesEntries, bindBalanceRpc(fn) { callGetBalance = fn; }, bindUsageScopesRpc(fn) { callGetUsageScopes = fn; } };\n\t\tfunction apply(ctx)"
 	);
 	assert.notEqual(instrumented, source, "balance test hook insertion point should exist");
-	let now = Date.UTC(2026, 9, 10, 12);
+	let now = initialTime;
 	let nextTimerId = 1;
 	const timers = new Map();
 	const fakeSetTimeout = (callback, delay = 0) => {
@@ -36,6 +41,7 @@ function loadBalanceTestApi(reactOverride) {
 	vm.runInNewContext(instrumented, {
 		window: { __ModuleLoader__: { load: ({ factory }) => { clientExports = factory(() => react); } } },
 		AbortController,
+		Intl: testIntl,
 		Date: FakeDate,
 		setTimeout: fakeSetTimeout,
 		clearTimeout: fakeClearTimeout
@@ -64,7 +70,7 @@ function loadBalanceTestApi(reactOverride) {
 		}
 		now = end;
 	}
-	return { api: clientExports.__balanceTestApi, advance, timers };
+	return { api: clientExports.__balanceTestApi, advance, timers, setTimeZone(value) { testTimeZone = value; } };
 }
 
 function installClientEvents(api, rpcCall) {
@@ -565,6 +571,8 @@ test("usage scopes parser preserves Host statuses and never converts unknown or 
 			pricingKnown: false,
 			usageKnown: true,
 			complete: false,
+			observedPricingKnown: true,
+			observedUsageKnown: true,
 			hasDescendants: true,
 			coordinatorDirect: {
 				cumulative: { CNY: 2.4, USD: 0.33 },
@@ -574,7 +582,10 @@ test("usage scopes parser preserves Host statuses and never converts unknown or 
 			subagentsAggregate: {
 				cumulative: { CNY: 1, USD: 0.14 },
 				today: { CNY: 0.5, USD: 0.08 },
-				tokens: { uncachedInput: 10, cacheRead: 10, cacheWrite: 0, output: 5, reasoning: 1 }
+				tokens: { uncachedInput: 10, cacheRead: 10, cacheWrite: 0, output: 5, reasoning: 1 },
+				pricingKnown: true,
+				usageKnown: true,
+				status: "partial"
 			},
 			diagnostics: { external: true, unreadable: false }
 		},
@@ -598,6 +609,11 @@ test("usage scopes parser preserves Host statuses and never converts unknown or 
 	assert.equal(parsed.tree.status, "partial");
 	assert.equal(parsed.tree.complete, false);
 	assert.equal(parsed.tree.hasDescendants, true);
+	assert.equal(parsed.tree.observedPricingKnown, true);
+	assert.equal(parsed.tree.observedUsageKnown, true);
+	assert.equal(parsed.tree.subagentsAggregate.pricingKnown, true);
+	assert.equal(parsed.tree.subagentsAggregate.usageKnown, true);
+	assert.equal(parsed.tree.subagentsAggregate.status, "partial");
 	assert.equal(parsed.tree.coordinatorDirect.cumulative.CNY, 2.4);
 	assert.equal(parsed.tree.subagentsAggregate.today.USD, 0.08);
 	assert.equal(parsed.tree.diagnostics.external, true);
@@ -639,11 +655,11 @@ test("compact summaries use the first configured currency and never fabricate ze
 	assert.equal(api.compactSingleText("loading", null, "USD", t), "usageScope.compact.loading");
 	assert.equal(api.compactSingleText("disabled", null, "USD", t), "usageScope.compact.disabled");
 	assert.equal(api.compactSingleText("ready", { USD: 1.25 }, null, t), "usageScope.compact.unavailable");
-	assert.equal(api.compactSubagentsText({ hasDescendants: false }, "ready", "USD", t), "usageScope.compact.notUsed");
-	assert.equal(api.compactSubagentsText({ hasDescendants: true, cumulative: { USD: 99 }, today: { USD: 99 }, subagentsAggregate: { cumulative: { USD: 1.25 }, today: { USD: 0.5 } } }, "ready", "USD", t), "$1.25 / $0.50");
+	assert.equal(api.compactSubagentsText({ hasDescendants: false, complete: true }, "ready", "USD", t), "usageScope.compact.notUsed");
+	assert.equal(api.compactSubagentsText({ hasDescendants: true, complete: true, cumulative: { USD: 99 }, today: { USD: 99 }, subagentsAggregate: { cumulative: { USD: 1.25 }, today: { USD: 0.5 }, pricingKnown: true, usageKnown: true, status: "ready" } }, "ready", "USD", t), "$1.25 / $0.50");
 	assert.equal(api.compactSubagentsText({ hasDescendants: null, subagentsAggregate: { cumulative: { USD: 1.25 }, today: { USD: 0.5 } } }, "ready", "USD", t), "usageScope.compact.unknown");
 	assert.equal(api.compactSubagentsText({ hasDescendants: null, subagentsAggregate: { cumulative: { USD: 1.25 }, today: { USD: 0.5 } } }, "unknown", "USD", t), "usageScope.compact.unknown");
-	assert.equal(api.compactSubagentsAriaLabel({ hasDescendants: false }, "ready", "USD", t), "usageScope.compact.subagents: usageScope.compact.notUsed");
+	assert.equal(api.compactSubagentsAriaLabel({ hasDescendants: false, complete: true }, "ready", "USD", t), "usageScope.compact.subagents: usageScope.compact.notUsed");
 	assert.equal(api.cacheHitFromTokens({ uncachedInput: 1, cacheRead: 9, cacheWrite: 0 }), 0.9);
 	assert.equal(api.cacheHitFromTokens({ uncachedInput: 0, cacheRead: 0, cacheWrite: 0 }), null);
 	assert.match(source, /"usageScope\.compact\.subagents": "子智能体"/);
@@ -681,11 +697,17 @@ test("Subagents compact and aggregate values are non-overlapping with Session", 
 			cacheHit: 0.57,
 			pricingKnown: true,
 			usageKnown: true,
+			observedPricingKnown: true,
+			observedUsageKnown: true,
+			complete: true,
 			hasDescendants: true,
 			subagentsAggregate: {
 				cumulative: { CNY: 2.15, USD: 0.27 },
 				today: { CNY: 0.45, USD: 0.07 },
-				tokens: { uncachedInput: 10, cacheRead: 10, cacheWrite: 0, output: 5, reasoning: 1 }
+				tokens: { uncachedInput: 10, cacheRead: 10, cacheWrite: 0, output: 5, reasoning: 1 },
+				pricingKnown: true,
+				usageKnown: true,
+				status: "ready"
 			}
 		},
 		local: { status: "ready", today: { CNY: 0, USD: 0 }, tokens: null, cacheHit: null, pricingKnown: true, usageKnown: true, sessionCount: 0 }
@@ -769,8 +791,8 @@ test("dock adapter orders the plugin after native items, not native content afte
 });
 
 test("detail opening does not start a unique accounting computation path", () => {
-	assert.match(source, /requestRefreshTask\(usageScopesRefreshKey\(sessionId, "fast"\)\)/);
-	assert.match(source, /requestRefreshTask\(usageScopesRefreshKey\(sessionId, "local"\)\)/);
+	assert.match(source, /const usageScopeParts = \["session", "tree", "local"\]/);
+	assert.match(source, /requestRefreshTask\(usageScopesRefreshKey\(sessionId, part\)\)/);
 	assert.match(source, /subscribeUsageScopes\(sessionId, \(snapshot\) => setUsageSnapshot/);
 	const triggerBlock = source.slice(source.indexOf("const zone = h"), source.indexOf("const detailRows ="));
 	assert.doesNotMatch(triggerBlock, /requestRefreshTask|rpcFetchUsageScopes/);
@@ -883,10 +905,10 @@ test("progressive usage scopes deliver Session/Tree before Local Today resolves"
 	const updates = [];
 	const release = api.subscribeUsageScopes("progressive-session", (snapshot) => updates.push(snapshot));
 	await advance(0);
-	assert.ok(updates.some((snapshot) => snapshot.fastValue !== null && snapshot.localValue === null));
+	assert.ok(updates.some((snapshot) => snapshot.sessionValue?.session?.status === "ready" && snapshot.treeValue?.tree?.status === "ready" && snapshot.localValue === null));
 	releaseLocal();
 	await advance(0);
-	assert.ok(updates.some((snapshot) => snapshot.fastValue !== null && snapshot.localValue?.local?.today?.CNY === 5));
+	assert.ok(updates.some((snapshot) => snapshot.sessionValue?.session?.status === "ready" && snapshot.treeValue?.tree?.status === "ready" && snapshot.localValue?.local?.today?.CNY === 5));
 	release();
 });
 
@@ -928,8 +950,8 @@ test("a Local Today failure does not erase fast Session/Tree data", async () => 
 	const updates = [];
 	const release = api.subscribeUsageScopes("independent-session", (snapshot) => updates.push(snapshot));
 	await advance(0);
-	assert.ok(updates.some((snapshot) => snapshot.fastValue?.session?.status === "ready"));
-	assert.ok(updates.some((snapshot) => snapshot.fastValue !== null && snapshot.localError !== null));
+	assert.ok(updates.some((snapshot) => snapshot.sessionValue?.session?.status === "ready" && snapshot.treeValue?.tree?.status === "ready"));
+	assert.ok(updates.some((snapshot) => snapshot.sessionValue?.session?.status === "ready" && snapshot.treeValue?.tree?.status === "ready" && snapshot.localError !== null));
 	release();
 });
 
@@ -986,15 +1008,15 @@ test("dense detail uses a two-column wide layout with compact token grids and no
 	assert.match(source, /treeHasDescendants === false/);
 	assert.match(source, /usageScope\.detail\.noDescendants/);
 	assert.match(source, /sessionStatus === "ready" \? \[\]/);
-	assert.match(source, /treeStatus === "ready" \? \[\]/);
+	assert.match(source, /subagentsStatus === "ready" \? \[\]/);
 	assert.match(source, /function compactSubagentsAriaLabel/);
 	assert.match(source, /treeScope\?\.hasDescendants === false/);
 	assert.match(source, /usageScope\.compact\.notUsed/);
 	assert.match(source, /usageScope\.detail\.treeTotal/);
 	assert.match(source, /const subagentsCard =/);
-	assert.match(source, /detailCard\("subagents", t\("usageScope\.scope\.subagents"\), treeStatus, \[\], t\("usageScope\.detail\.noDescendants"\), null\)/);
-	assert.match(source, /detailCard\("subagents", t\("usageScope\.scope\.subagents"\), treeStatus, \[\], t\("usageScope\.detail\.subagentsMembershipUnknown"\), null\)/);
-	assert.match(source, /detailCard\("subagents", t\("usageScope\.scope\.subagents"\), treeStatus, subagentsDetailRows, treeNote, subagentsScope\?\.tokens, subagentsScope\?\.reasoningReported\)/);
+	assert.match(source, /detailCard\("subagents", t\("usageScope\.scope\.subagents"\), subagentsStatus, \[\], t\("usageScope\.detail\.noDescendants"\), null\)/);
+	assert.match(source, /detailCard\("subagents", t\("usageScope\.scope\.subagents"\), subagentsStatus, \[\], t\("usageScope\.detail\.subagentsMembershipUnknown"\), null, null, subagentsPartial\)/);
+	assert.match(source, /detailCard\("subagents", t\("usageScope\.scope\.subagents"\), subagentsStatus, subagentsDetailRows, subagentsNote, subagentsScope\?\.tokens, subagentsScope\?\.reasoningReported, subagentsPartial\)/);
 	assert.match(source, /const treeTotal = treeHasDescendants === true/);
 	assert.doesNotMatch(source, /treeScope\?\.coordinatorDirect/);
 	assert.doesNotMatch(source, /detailCard\("subagents".*treeScope\?\.tokens/);
@@ -1054,6 +1076,16 @@ test("compact Zone renders four scopes with status-aware values and no detail-on
 			pricingKnown: false,
 			usageKnown: true,
 			complete: false,
+			hasDescendants: true,
+			observedPricingKnown: true,
+			observedUsageKnown: true,
+			subagentsAggregate: {
+				cumulative: { CNY: 15.7, USD: 2.15 },
+				today: { CNY: 5.2, USD: 0.7 },
+				pricingKnown: true,
+				usageKnown: true,
+				status: "partial"
+			},
 			diagnostics: { external: true }
 		},
 		local: {
@@ -1068,15 +1100,15 @@ test("compact Zone renders four scopes with status-aware values and no detail-on
 	});
 	api.usageScopesEntries.set("zone-preview-session", {
 		sessionId: "zone-preview-session",
-		fastValue: parsed,
+		sessionValue: parsed, treeValue: parsed,
 		localValue: parsed,
-		fastRefreshing: false,
+		sessionRefreshing: false, treeRefreshing: false,
 		localRefreshing: false,
-		fastError: null,
+		sessionError: null, treeError: null,
 		localError: null,
 		listeners: new Set(),
-		releaseFast: null,
-		releaseLocal: null
+		sessionRelease: null, treeRelease: null,
+		localRelease: null
 	});
 	const view = api.BillingStatus({
 		useProjection(name) {
@@ -1206,7 +1238,7 @@ test("detail density uses compact label/value grids and a permanent pricing-band
 	assert.match(api.ZONE_CSS, /\.dsh-us-pill-value-group\{[^}]*justify-self:end/);
 	assert.match(api.ZONE_CSS, /\.dsh-us-pill-value\{[^}]*text-align:right/);
 	assert.match(source, /className: "dsh-us-pill-value-group"/);
-	assert.match(source, /status === "partial" \? h\("span", \{ className: "dsh-us-partial"/);
+	assert.match(source, /partial \? h\("span", \{ className: "dsh-us-partial"/);
 	assert.match(source, /className: "dsh-us-pill dsh-us-pill-period"/);
 	assert.match(source, /h\("div", \{ className: "dsh-us-band-row" \}, pricingPill\)/);
 	assert.match(source, /const compactPills = \[\s*compactPill\("session"/);
@@ -1231,4 +1263,504 @@ test("usage scopes parser preserves reasoning presence metadata", () => {
 	assert.equal(parsed.session.reasoningReported, true);
 	assert.equal(parsed.local.reasoningReported, false);
 	assert.equal(parsed.tree.reasoningReported, null);
+});
+
+function findRenderedNode(node, predicate) {
+	if (node === null || typeof node !== "object") return null;
+	if (!Array.isArray(node) && predicate(node)) return node;
+	for (const child of Array.isArray(node) ? node : node.children ?? []) {
+		const found = findRenderedNode(child, predicate);
+		if (found !== null) return found;
+	}
+	return null;
+}
+
+function renderedNodeText(node) {
+	if (node === null || node === undefined || typeof node === "boolean") return "";
+	if (typeof node === "string" || typeof node === "number") return String(node);
+	if (node.type === "style") return "";
+	return (Array.isArray(node) ? node : node.children ?? []).map(renderedNodeText).filter(Boolean).join(" ");
+}
+
+// Exercise the real component and its detail-open handler. DOM placement and
+// runtime effects are intentionally outside this deterministic render harness.
+function renderUsageScopeSurfaces(payload, currencies, scopeState = {}) {
+	const states = [];
+	let cursor = 0;
+	const react = {
+		Fragment: Symbol("Fragment"),
+		useState(initial) {
+			const index = cursor++;
+			if (!(index in states)) states[index] = typeof initial === "function" ? initial() : initial;
+			return [states[index], (next) => { states[index] = typeof next === "function" ? next(states[index]) : next; }];
+		},
+		useEffect() {},
+		useLayoutEffect() {},
+		useRef(initial) { return { current: initial }; },
+		createElement(type, props, ...children) { return { type, props: props ?? {}, children }; }
+	};
+	const { api } = loadBalanceTestApi(react);
+	const parsed = api.parseUsageScopes(payload);
+	api.usageScopesEntries.set("f23-render", {
+		sessionId: "f23-render", sessionValue: parsed, treeValue: parsed, localValue: parsed,
+		sessionRefreshing: false, treeRefreshing: false, localRefreshing: false, sessionError: null, treeError: null, localError: null,
+		listeners: new Set(), sessionRelease: null, treeRelease: null, localRelease: null,
+		...scopeState
+	});
+	const translate = (key, values) => {
+		if (key === "usageScope.valueSeparator") return " · ";
+		if (key === "usageScope.compact.separator") return " / ";
+		if (key === "usageScope.zone.ariaSummary") return values.summary;
+		return values ? `${key} ${JSON.stringify(values)}` : key;
+	};
+	const props = {
+		sessionId: "f23-render", t: translate,
+		useProjection: (name) => name === "billingLedger"
+			? { enabled: true, balanceEnabled: false, currencies, peakHours: [], publicHolidaySpans: [], cumulative: { CNY: 0, USD: 0 }, today: { CNY: 0, USD: 0 }, pricingKnown: true }
+			: { next: null, lastUsed: null }
+	};
+	const render = () => { cursor = 0; return api.BillingStatus(props); };
+	const compact = render();
+	const trigger = findRenderedNode(compact, (node) => node.props?.role === "button");
+	assert.ok(trigger);
+	trigger.props.onClick();
+	const detail = render();
+	assert.ok(findRenderedNode(detail, (node) => node.props?.role === "dialog"));
+	return {
+		compact, detail, trigger,
+		pill: findRenderedNode(compact, (node) => node.props?.["data-scope"] === "subagents"),
+		card: findRenderedNode(detail, (node) => node.type === "section" && node.props?.["data-scope"] === "subagents"),
+		treeTotal: findRenderedNode(detail, (node) => node.props?.className === "dsh-us-tree-total")
+	};
+}
+
+function f23ScopePayload({ rootState = "priced", childState = "priced", complete = true, hasDescendants = true } = {}) {
+	const rootKnown = rootState === "priced";
+	const childKnown = childState === "priced";
+	const childMoney = childKnown || childState === "mixed" ? { CNY: 2.8, USD: 0.42 } : { CNY: 0, USD: 0 };
+	const rootMoney = rootKnown ? { CNY: 9.2, USD: 1.25 } : { CNY: 0, USD: 0 };
+	const usageKnown = rootState !== "malformed" && childState !== "malformed";
+	const pricingKnown = rootKnown && childKnown;
+	const treeStatus = !complete ? "partial" : pricingKnown && usageKnown ? "ready" : "unknown";
+	return {
+		date: "2026-11-08", timeZone: "Europe/Paris", generatedAt: 123456,
+		session: { status: rootKnown ? "ready" : "unknown", cumulative: rootMoney, today: rootMoney, tokens: null, pricingKnown: rootKnown, usageKnown: rootState !== "malformed" },
+		tree: {
+			status: treeStatus, complete, hasDescendants,
+			cumulative: { CNY: rootMoney.CNY + childMoney.CNY, USD: rootMoney.USD + childMoney.USD },
+			today: { CNY: rootMoney.CNY + childMoney.CNY, USD: rootMoney.USD + childMoney.USD },
+			pricingKnown: complete && pricingKnown, usageKnown: complete && usageKnown,
+			observedPricingKnown: pricingKnown, observedUsageKnown: usageKnown,
+			subagentsAggregate: {
+				status: !childKnown ? "unknown" : complete ? "ready" : "partial",
+				pricingKnown: childKnown, usageKnown: childState !== "malformed",
+				cumulative: childMoney, today: childMoney,
+				tokens: { uncachedInput: 1_000_000, cacheRead: 0, cacheWrite: 0, output: 100_000, reasoning: 0 }
+			},
+			diagnostics: { external: !complete }
+		},
+		local: { status: "ready", today: { CNY: 0, USD: 0 }, pricingKnown: true, usageKnown: true }
+	};
+}
+
+test("F2/F3 Subagents compact, detail, ARIA and total preserve independent validity and partial state", async (t) => {
+	for (const rootState of ["priced", "unpriced", "malformed"]) {
+		for (const childState of ["priced", "unpriced", "malformed", "mixed"]) {
+			for (const complete of [true, false]) {
+				for (const currencies of [["USD", "CNY"], ["CNY", "USD"]]) {
+					await t.test(`${rootState} root / ${childState} child / ${complete ? "complete" : "partial"} / ${currencies[0]}`, () => {
+						const { pill, card, trigger, treeTotal } = renderUsageScopeSurfaces(f23ScopePayload({ rootState, childState, complete }), currencies);
+						const childKnown = childState === "priced";
+						const expectedStatus = !childKnown ? "unknown" : complete ? "ready" : "partial";
+						assert.equal(pill.props["data-status"], expectedStatus);
+						assert.equal(card.props["data-status"], expectedStatus);
+						const compactText = renderedNodeText(pill);
+						const detailText = renderedNodeText(card);
+						const value = findRenderedNode(pill, (node) => node.props?.className === "dsh-us-pill-value");
+						const expectedValue = childKnown ? currencies[0] === "USD" ? "$0.42 / $0.42" : "¥2.80 / ¥2.80" : "usageScope.compact.unknown";
+						assert.equal(renderedNodeText(value), expectedValue);
+						assert.equal(compactText.includes("usageScope.compact.partial"), !complete);
+						assert.equal(pill.props.title.includes("usageScope.compact.partial"), !complete);
+						assert.equal(detailText.includes("usageScope.status.partial"), !complete);
+						assert.equal(detailText.includes("usageScope.costUnknown"), !childKnown);
+						assert.equal(detailText.includes("usageScope.detail.pricingUnknown"), !childKnown);
+						assert.equal(detailText.includes("usageScope.detail.usageIncomplete"), childState === "malformed");
+						assert.equal(pill.props.title.includes("usageScope.compact.unknown"), !childKnown);
+						assert.ok(trigger.props["aria-label"].includes(pill.props.title));
+						const treeText = renderedNodeText(treeTotal);
+						const values = JSON.parse(treeText.slice(treeText.indexOf("{")));
+						assert.equal(values.total === "usageScope.costUnknown", rootState !== "priced" || !childKnown);
+						assert.equal(values.subagents === "usageScope.costUnknown", !childKnown);
+						if (childKnown) {
+							assert.ok(detailText.includes("$0.42") && detailText.includes("¥2.80"));
+							assert.doesNotMatch(detailText, /\$1\.25|¥9\.20|usageScope\.status\.unknown/);
+						} else {
+							assert.doesNotMatch(compactText, /\$[0-9]|¥[0-9]/);
+							assert.doesNotMatch(detailText, /\$[0-9]|¥[0-9]/);
+						}
+					});
+				}
+			}
+		}
+	}
+});
+
+test("F2/F3 Not used requires confirmed empty membership, regardless of root price validity", () => {
+	for (const rootState of ["priced", "unpriced", "malformed"]) {
+		for (const [hasDescendants, complete] of [[false, true], [null, false], [false, false]]) {
+			const payload = f23ScopePayload({ rootState, complete, hasDescendants });
+			payload.tree.subagentsAggregate.cumulative = { CNY: 0, USD: 0 };
+			payload.tree.subagentsAggregate.today = { CNY: 0, USD: 0 };
+			const { pill, card, treeTotal } = renderUsageScopeSurfaces(payload, ["USD"]);
+			const confirmedEmpty = hasDescendants === false && complete;
+			assert.equal(renderedNodeText(pill).includes("usageScope.compact.notUsed"), confirmedEmpty);
+			assert.equal(pill.props.title.includes("usageScope.compact.notUsed"), confirmedEmpty);
+			assert.equal(renderedNodeText(card).includes("usageScope.detail.noDescendants"), confirmedEmpty);
+			assert.equal(renderedNodeText(card).includes("usageScope.detail.subagentsMembershipUnknown"), !confirmedEmpty);
+			assert.equal(pill.props["data-status"], confirmedEmpty ? "ready" : "unknown");
+			assert.equal(card.props["data-status"], confirmedEmpty ? "ready" : "unknown");
+			assert.doesNotMatch(renderedNodeText(card), /\$[0-9]|¥[0-9]|usageScope\.token\./);
+			assert.equal(treeTotal, null);
+		}
+	}
+});
+
+// F1 regression helpers execute the real BillingStatus effects and scheduler.
+function makeBillingEffectRenderer() {
+	const slots = [];
+	let cursor = 0;
+	let effects = [];
+	const react = {
+		Fragment: Symbol("Fragment"),
+		useState(initial) {
+			const index = cursor++;
+			if (!slots[index]) slots[index] = { value: typeof initial === "function" ? initial() : initial };
+			return [slots[index].value, (value) => { slots[index].value = typeof value === "function" ? value(slots[index].value) : value; }];
+		},
+		useRef(initial) {
+			const index = cursor++;
+			if (!slots[index]) slots[index] = { current: initial };
+			return slots[index];
+		},
+		useEffect(effect, dependencies) {
+			const index = cursor++;
+			const previous = slots[index];
+			if (previous && dependencies?.length === previous.dependencies?.length
+				&& dependencies.every((value, i) => Object.is(value, previous.dependencies[i]))) return;
+			slots[index] = { dependencies, cleanup: previous?.cleanup };
+			effects.push(() => {
+				slots[index].cleanup?.();
+				slots[index].cleanup = effect();
+			});
+		},
+		useLayoutEffect() { cursor += 1; },
+		createElement(type, props, ...children) { return { type, props: props ?? {}, children }; }
+	};
+	return {
+		react,
+		render(api, ledger, sessionId = "refresh-root") {
+			cursor = 0;
+			effects = [];
+			const view = api.BillingStatus({
+				useProjection: (name) => name === "billingLedger" ? ledger : { next: null, lastUsed: null },
+				t: (key) => key,
+				sessionId
+			});
+			for (const effect of effects) effect();
+			return view;
+		},
+		dispose() { for (const slot of slots) slot?.cleanup?.(); }
+	};
+}
+
+function refreshLedger(amount = 1) {
+	return {
+		enabled: true, balanceEnabled: false, currencies: ["CNY", "USD"], peakHours: [], publicHolidaySpans: [],
+		cumulative: { CNY: amount, USD: amount }, today: { CNY: amount, USD: amount }, pricingKnown: true
+	};
+}
+
+function refreshResponse(payload, amount = 1) {
+	const money = { CNY: amount, USD: amount };
+	const scope = { status: "ready", cumulative: money, today: money, tokens: null, cacheHit: null, pricingKnown: true, usageKnown: true };
+	return { ok: true, value: {
+		date: "2026-10-10", timeZone: payload.timeZone, generatedAt: amount,
+		session: scope, tree: { ...scope, complete: true, hasDescendants: false, diagnostics: {} },
+		local: { ...scope, sessionCount: 2 }
+	} };
+}
+
+test("F1 ledger effects coalesce a forced refresh of all three displayed scopes before polling", async () => {
+	const renderer = makeBillingEffectRenderer();
+	const { api, advance, timers } = loadBalanceTestApi(renderer.react);
+	const calls = [];
+	const cached = new Map();
+	let amount = 1;
+	api.bindUsageScopesRpc(async (_base, _method, payload) => {
+		calls.push(payload);
+		const key = payload.scopes.join(",");
+		if (payload.force || !cached.has(key)) cached.set(key, refreshResponse(payload, amount));
+		return cached.get(key);
+	});
+	renderer.render(api, refreshLedger());
+	await advance(0);
+	assert.equal(calls.length, 3);
+	assert.deepEqual(calls.map((payload) => Array.from(payload.scopes)), [["session"], ["tree"], ["local"]]);
+	amount = 3;
+	renderer.render(api, refreshLedger(2));
+	renderer.render(api, refreshLedger(3));
+	await advance(1999);
+	assert.equal(calls.length, 3, "bursts remain debounced");
+	await advance(1);
+	assert.equal(calls.length, 6, "all split scopes refresh before the 60-second tick");
+	assert.ok(calls.slice(3).every((payload) => payload.force === true), "changed data bypasses the Host TTL cache");
+	assert.equal(api.usageScopesSnapshot("refresh-root").sessionValue.session.cumulative.CNY, 3);
+	assert.equal(api.usageScopesSnapshot("refresh-root").treeValue.tree.cumulative.CNY, 3);
+	assert.equal(api.usageScopesSnapshot("refresh-root").localValue.local.today.CNY, 3);
+	renderer.dispose();
+	assert.equal(timers.size, 0);
+});
+
+test("F1 time-zone effects clear obsolete daily values and refresh all split scopes", async () => {
+	const renderer = makeBillingEffectRenderer();
+	const { api, advance, setTimeZone } = loadBalanceTestApi(renderer.react);
+	const calls = [];
+	api.bindUsageScopesRpc(async (_base, _method, payload) => { calls.push(payload); return refreshResponse(payload); });
+	renderer.render(api, refreshLedger());
+	await advance(0);
+	setTimeZone("Asia/Tokyo");
+	renderer.render(api, refreshLedger());
+	for (const part of ["session", "tree", "local"]) assert.equal(api.usageScopesSnapshot("refresh-root")[`${part}Value`], null, "the former day/zone is not shown as current");
+	await advance(0);
+	assert.equal(calls.length, 6);
+	assert.ok(calls.slice(3).every((payload) => payload.force && payload.timeZone === "Asia/Tokyo"));
+	for (const part of ["session", "tree", "local"]) assert.equal(api.usageScopesSnapshot("refresh-root")[`${part}Value`].timeZone, "Asia/Tokyo");
+	renderer.dispose();
+});
+
+test("F1 removing another Session refreshes active roots and coalesces their Local Today request", async () => {
+	const { api, advance } = loadBalanceTestApi();
+	const calls = [];
+	let amount = 5;
+	const client = installClientEvents(api, async (_base, _method, payload) => {
+		calls.push(payload);
+		return refreshResponse(payload, amount);
+	});
+	const releaseA = api.subscribeUsageScopes("root-a", () => {});
+	const releaseB = api.subscribeUsageScopes("root-b", () => {});
+	await advance(0);
+	const initial = calls.length;
+	amount = 2;
+	client.emitRemote("api-session/removed", "another-contributing-session");
+	await advance(300);
+	const refreshed = calls.slice(initial);
+	assert.equal(refreshed.filter((payload) => payload.scopes.includes("tree")).length, 2);
+	assert.equal(refreshed.filter((payload) => payload.scopes.includes("local")).length, 1, "one shared profile-day refresh avoids competing forces");
+	assert.ok(refreshed.every((payload) => payload.force === true));
+	assert.equal(api.usageScopesSnapshot("root-a").localValue.local.today.CNY, 2);
+	assert.equal(api.usageScopesSnapshot("root-b").localValue.local.today.CNY, 2);
+	releaseA(); releaseB();
+	for (const cleanup of client.cleanups) cleanup();
+});
+
+test("F1 an outstanding old-zone response cannot republish obsolete Today values", async () => {
+	const renderer = makeBillingEffectRenderer();
+	const { api, advance, setTimeZone } = loadBalanceTestApi(renderer.react);
+	const pending = [];
+	const updates = [];
+	api.bindUsageScopesRpc((_base, _method, payload) => {
+		if (payload.timeZone === "UTC") return new Promise((resolve) => pending.push(() => resolve(refreshResponse(payload, 99))));
+		return Promise.resolve(refreshResponse(payload, 2));
+	});
+	renderer.render(api, refreshLedger());
+	const release = api.subscribeUsageScopes("refresh-root", (snapshot) => updates.push(snapshot));
+	await advance(0);
+	assert.equal(pending.length, 3);
+	setTimeZone("Asia/Tokyo");
+	renderer.render(api, refreshLedger());
+	for (const resolve of pending) resolve();
+	await advance(0);
+	assert.ok(updates.every((snapshot) => ["session", "tree", "local"].every((part) => snapshot[`${part}Value`]?.[part]?.today?.CNY !== 99)));
+	assert.equal(api.usageScopesSnapshot("refresh-root").sessionValue.timeZone, "Asia/Tokyo");
+	assert.equal(api.usageScopesSnapshot("refresh-root").treeValue.timeZone, "Asia/Tokyo");
+	assert.equal(api.usageScopesSnapshot("refresh-root").localValue.local.today.CNY, 2);
+	release(); renderer.dispose();
+});
+
+test("F1/F5 validity-only projection changes refresh all displayed scopes with unchanged money", async (t) => {
+	for (const field of ["usageKnown", "reasoningReported"]) {
+		await t.test(field, async () => {
+			const renderer = makeBillingEffectRenderer();
+			const { api, advance, timers } = loadBalanceTestApi(renderer.react);
+			const calls = [];
+			api.bindUsageScopesRpc(async (_base, _method, payload) => {
+				calls.push(payload);
+				return refreshResponse(payload, 1);
+			});
+			const ledger = { ...refreshLedger(1), usageKnown: true, reasoningReported: true, [field]: false };
+			renderer.render(api, ledger);
+			await advance(0);
+			assert.equal(calls.length, 3);
+			renderer.render(api, { ...ledger, [field]: true });
+			await advance(2000);
+			assert.equal(calls.length, 6, `${field} recovery triggers a fresh read without a monetary change`);
+			assert.ok(calls.slice(3).every((payload) => payload.force === true));
+			assert.equal(api.usageScopesSnapshot("refresh-root").sessionValue.session.cumulative.CNY, 1);
+			assert.equal(api.usageScopesSnapshot("refresh-root").treeValue.tree.cumulative.CNY, 1);
+			renderer.dispose();
+			assert.equal(timers.size, 0);
+		});
+	}
+});
+
+test("PERF01 Session publishes while Tree and Local are pending, then each publishes independently", async () => {
+	const { api, advance, timers } = loadBalanceTestApi();
+	const pending = new Map();
+	const calls = [];
+	const updates = [];
+	api.bindUsageScopesRpc((_base, _method, payload) => {
+		assert.equal(payload.scopes.length, 1, "every scheduled computation has one scope");
+		const part = payload.scopes[0];
+		calls.push(part);
+		if (part === "session") return Promise.resolve(refreshResponse(payload, 7));
+		return new Promise((resolve) => pending.set(part, () => resolve(refreshResponse(payload, part === "tree" ? 11 : 13))));
+	});
+	const release = api.subscribeUsageScopes("perf-publication", (snapshot) => updates.push(snapshot));
+	await advance(0);
+	assert.deepEqual(calls, ["session", "tree", "local"]);
+	const first = api.usageScopesSnapshot("perf-publication");
+	assert.equal(first.sessionValue.session.cumulative.CNY, 7);
+	assert.equal(first.sessionRefreshing, false);
+	assert.equal(first.treeValue, null);
+	assert.equal(first.treeRefreshing, true);
+	assert.equal(first.localValue, null);
+	assert.ok(updates.some((snapshot) => snapshot.sessionValue?.session.status === "ready" && snapshot.treeValue === null));
+	pending.get("local")(); await advance(0);
+	assert.equal(api.usageScopesSnapshot("perf-publication").localValue.local.today.CNY, 13);
+	assert.equal(api.usageScopesSnapshot("perf-publication").treeValue, null);
+	pending.get("tree")(); await advance(0);
+	const final = api.usageScopesSnapshot("perf-publication");
+	assert.equal(final.treeValue.tree.cumulative.CNY, 11);
+	assert.equal(final.sessionValue, first.sessionValue, "Tree cannot overwrite the Session publication");
+	release();
+	assert.equal(timers.size, 0);
+});
+
+test("PERF01 compact and detail surfaces show ready Session beside loading Tree", () => {
+	const surfaces = renderUsageScopeSurfaces(f23ScopePayload(), ["CNY", "USD"], { treeValue: null, localValue: null });
+	const session = findRenderedNode(surfaces.compact, (node) => node.props?.["data-scope"] === "session");
+	const local = findRenderedNode(surfaces.compact, (node) => node.props?.["data-scope"] === "local");
+	assert.equal(session.props["data-status"], "ready");
+	assert.match(renderedNodeText(session), /9\.19/);
+	assert.equal(surfaces.pill.props["data-status"], "loading");
+	assert.equal(local.props["data-status"], "loading");
+	const sessionCard = findRenderedNode(surfaces.detail, (node) => node.type === "section" && node.props?.["data-scope"] === "session");
+	assert.match(renderedNodeText(sessionCard), /9\.19/);
+	assert.equal(surfaces.treeTotal, null, "no synthetic Tree total is inferred from the Session response");
+});
+
+test("PERF01 Tree total does not equate independently sampled Session and Tree cuts", () => {
+	const payload = f23ScopePayload();
+	payload.session.cumulative = { CNY: 20, USD: 3 };
+	const surfaces = renderUsageScopeSurfaces(payload, ["CNY", "USD"]);
+	const text = renderedNodeText(surfaces.treeTotal);
+	const values = JSON.parse(text.slice(text.indexOf("{")));
+	assert.equal(Object.hasOwn(values, "session"), false, "an independently refreshed Session cannot be an equality term in the Tree cut");
+	assert.match(values.total, /¥12\.00/);
+	assert.match(values.total, /\$1\.67/);
+	const pendingSession = renderUsageScopeSurfaces(payload, ["CNY", "USD"], { sessionValue: null });
+	assert.ok(pendingSession.treeTotal, "Tree total publication does not depend on Session publication");
+});
+
+test("PERF01 transport failures are isolated to the failing scope", async (t) => {
+	for (const failedPart of ["session", "tree", "local"]) await t.test(failedPart, async () => {
+		const { api, advance, timers } = loadBalanceTestApi();
+		api.bindUsageScopesRpc(async (_base, _method, payload) => payload.scopes[0] === failedPart
+			? { ok: false, error: { code: "rpc-error" } } : refreshResponse(payload, 2));
+		const release = api.subscribeUsageScopes("perf-failure", () => {});
+		await advance(0);
+		const snapshot = api.usageScopesSnapshot("perf-failure");
+		for (const part of ["session", "tree", "local"]) {
+			assert.equal(snapshot[`${part}Error`], part === failedPart ? "rpc-error" : null);
+			assert.equal(snapshot[`${part}Value`][part].status, part === failedPart ? "unavailable" : "ready");
+		}
+		release(); assert.equal(timers.size, 0);
+	});
+});
+
+test("PERF01 per-scope revision fences discard old results without delaying Session behind Tree", async () => {
+	const { api, advance, timers } = loadBalanceTestApi();
+	const pending = new Map();
+	const calls = [];
+	const updates = [];
+	api.bindUsageScopesRpc((_base, _method, payload) => {
+		calls.push(payload);
+		if (payload.force) return Promise.resolve(refreshResponse(payload, 5));
+		return new Promise((resolve) => pending.set(payload.scopes[0], () => resolve(refreshResponse(payload, 99))));
+	});
+	const release = api.subscribeUsageScopes("perf-revision", (snapshot) => updates.push(snapshot));
+	await advance(0);
+	api.requestUsageScopesRefresh("perf-revision", { force: true, clearValues: true });
+	pending.get("session")(); await advance(0);
+	const first = api.usageScopesSnapshot("perf-revision");
+	assert.equal(first.sessionValue.session.cumulative.CNY, 5);
+	assert.equal(first.treeValue, null);
+	assert.equal(first.localValue, null);
+	pending.get("tree")(); await advance(0);
+	assert.equal(api.usageScopesSnapshot("perf-revision").treeValue.tree.cumulative.CNY, 5);
+	pending.get("local")(); await advance(0);
+	assert.equal(api.usageScopesSnapshot("perf-revision").localValue.local.today.CNY, 5);
+	for (const part of ["session", "tree", "local"]) {
+		assert.equal(calls.filter((payload) => payload.scopes[0] === part).length, 2, "one obsolete read plus one forced successor, no revision loop");
+		assert.ok(updates.every((snapshot) => snapshot[`${part}Value`]?.[part]?.today?.CNY !== 99));
+	}
+	release(); assert.equal(timers.size, 0);
+});
+
+test("PERF01 each scope rejects a late response across the browser-date boundary", async () => {
+	const { api, advance, timers } = loadBalanceTestApi(undefined, Date.UTC(2026, 9, 10, 23, 59, 59));
+	const pending = [];
+	const updates = [];
+	api.bindUsageScopesRpc((_base, _method, payload) => {
+		if (!payload.force) return new Promise((resolve) => pending.push(() => resolve(refreshResponse(payload, 99))));
+		const response = refreshResponse(payload, 3);
+		response.value.date = "2026-10-11";
+		return Promise.resolve(response);
+	});
+	const release = api.subscribeUsageScopes("perf-midnight", (snapshot) => updates.push(snapshot));
+	await advance(0);
+	assert.equal(pending.length, 3);
+	await advance(2000);
+	for (const resolve of pending) resolve();
+	await advance(0);
+	for (const part of ["session", "tree", "local"]) {
+		assert.equal(api.usageScopesSnapshot("perf-midnight")[`${part}Value`].date, "2026-10-11");
+		assert.ok(updates.every((snapshot) => snapshot[`${part}Value`]?.[part]?.today?.CNY !== 99));
+	}
+	release(); assert.equal(timers.size, 0);
+});
+
+test("PERF01 late responses from an unmounted entry cannot publish into its replacement", async () => {
+	const { api, advance, timers } = loadBalanceTestApi();
+	const pending = [];
+	const calls = new Map();
+	api.bindUsageScopesRpc((_base, _method, payload) => {
+		const part = payload.scopes[0];
+		const count = (calls.get(part) ?? 0) + 1;
+		calls.set(part, count);
+		if (count === 1) return new Promise((resolve) => pending.push(() => resolve(refreshResponse(payload, 99))));
+		return Promise.resolve(refreshResponse(payload, 4));
+	});
+	const releaseOld = api.subscribeUsageScopes("perf-remount", () => {});
+	await advance(0);
+	releaseOld();
+	const updates = [];
+	const releaseNew = api.subscribeUsageScopes("perf-remount", (snapshot) => updates.push(snapshot));
+	for (const resolve of pending) resolve();
+	await advance(0);
+	for (const part of ["session", "tree", "local"]) {
+		assert.equal(api.usageScopesSnapshot("perf-remount")[`${part}Value`][part].today.CNY, 4);
+		assert.ok(updates.every((snapshot) => snapshot[`${part}Value`]?.[part]?.today?.CNY !== 99));
+	}
+	releaseNew(); assert.equal(timers.size, 0);
 });
