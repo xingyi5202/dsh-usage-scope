@@ -32,7 +32,7 @@
 - [AGENTS.md](AGENTS.md)：维护者与自动化必须遵守的仓库规则。
 - [GOVERNANCE-ADOPTION.md](GOVERNANCE-ADOPTION.md)：共享治理来源与 DUS 本地补充规则。
 - [GOVERNANCE-CANDIDATES.md](GOVERNANCE-CANDIDATES.md)：非权威的治理经验候选登记表。
-- [SEG v1.4.1 固定版共享治理](https://github.com/xingyi5202/SharedEngineeringGovernance/blob/10739bb3390d252b3fb76bc4d293868bc1fc5ebd/governance/shared-governance.md)：DUS 采用的精确共享来源。
+- [SEG v1.5.0 固定版共享治理（精确来源）](https://github.com/xingyi5202/SharedEngineeringGovernance/blob/5732147802331371bfa221a925aa8783961cc91a/governance/shared-governance.md)：DUS 采纳声明列明的精确来源。
 - [docs/BILLING_CALENDAR.md](docs/BILLING_CALENDAR.md)：节假日计价规则和日历来源。
 - [docs/PRICING_HISTORY.md](docs/PRICING_HISTORY.md)：历史价格与公告依据。
 - [docs/DEEPSEEK_NEWS_INDEX.md](docs/DEEPSEEK_NEWS_INDEX.md)：官网新闻侧栏中的精选入口。

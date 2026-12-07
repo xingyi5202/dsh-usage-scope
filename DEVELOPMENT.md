@@ -93,7 +93,7 @@ The release's local replacement disposition is recorded in [GOVERNANCE-ADOPTION.
 
 ## Shared governance adoption
 
-The consumer declaration in [GOVERNANCE-ADOPTION.md](GOVERNANCE-ADOPTION.md) pins SharedEngineeringGovernance v1.4.1 at commit `10739bb3390d252b3fb76bc4d293868bc1fc5ebd` and links the exact source instead of copying shared policy. It takes effect only after Architecture accepts the exact frozen DUS candidate. [GOVERNANCE-CANDIDATES.md](GOVERNANCE-CANDIDATES.md) is a public-safe, non-authoritative register; registration accepts no rule.
+The consumer declaration in [GOVERNANCE-ADOPTION.md](GOVERNANCE-ADOPTION.md) identifies SharedEngineeringGovernance v1.5.0 at commit 5732147802331371bfa221a925aa8783961cc91a and links the exact [shared-governance entry](https://github.com/xingyi5202/SharedEngineeringGovernance/blob/5732147802331371bfa221a925aa8783961cc91a/governance/shared-governance.md) instead of copying policy. Its pin takes effect only after Architecture accepts the exact frozen DUS candidate and the accepted commit is integrated; until then v1.4.1 remains effective. The declared scope applies v1.5.0 guidance on observed-effect recovery, consumer admission, and resource reuse/measurement where those decisions depend on it, without additional blanket Gates. The 2026-12-07 pointer synchronization is Architecture-authorized non-release maintenance: the package and README snapshot remain 0.10.3, with no change to Product behavior or qualification. [GOVERNANCE-CANDIDATES.md](GOVERNANCE-CANDIDATES.md) remains the public-safe, non-authoritative register; registration accepts no rule.
 
 This adoption changes no DSH runtime, pricing, or release qualification.
 

@@ -9,9 +9,9 @@
       "canonicalPath": "README.md",
       "snapshotVersion": "0.10.3",
       "type": "release-scoped comprehension snapshot",
-      "synchronizedOn": "2026-12-04",
-      "canonicalSha256": "04c66509e67b3ce0d2a262666852654beef477b197c4c82bd1389e31c0e6e8e3",
-      "snapshotSha256": "82c1b5ffc3d113607fb8d71d08b2d2deb2f6ec870aa9fe4e03ca1230d1520dea"
+      "synchronizedOn": "2026-12-07",
+      "canonicalSha256": "d678e18d996a9481227decfddef47ee2e915ecf95133fb631fdb1f53744a51bc",
+      "snapshotSha256": "188bfb8a6aea312b919793ad8edfca4942669b447b0fdf2e9d5d7386223f7101"
     }
   ],
   "synchronizationRules": [

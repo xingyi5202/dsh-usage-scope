@@ -30,7 +30,7 @@ The project and installable DSH package are named `dsh-usage-scope`. Its Host an
 - [AGENTS.md](AGENTS.md): Repository rules for maintainers and automation.
 - [GOVERNANCE-ADOPTION.md](GOVERNANCE-ADOPTION.md): Shared governance source and DUS-local additions.
 - [GOVERNANCE-CANDIDATES.md](GOVERNANCE-CANDIDATES.md): Non-authoritative governance lesson register.
-- [Pinned SEG shared governance v1.4.1](https://github.com/xingyi5202/SharedEngineeringGovernance/blob/10739bb3390d252b3fb76bc4d293868bc1fc5ebd/governance/shared-governance.md): exact shared source adopted by DUS.
+- [SEG shared governance v1.5.0 (exact source)](https://github.com/xingyi5202/SharedEngineeringGovernance/blob/5732147802331371bfa221a925aa8783961cc91a/governance/shared-governance.md): exact source named by the DUS adoption declaration.
 - [docs/BILLING_CALENDAR.md](docs/BILLING_CALENDAR.md): Holiday billing rules and calendar sources.
 - [docs/PRICING_HISTORY.md](docs/PRICING_HISTORY.md): Historical rates and announcement evidence.
 - [docs/DEEPSEEK_NEWS_INDEX.md](docs/DEEPSEEK_NEWS_INDEX.md): Selected links from the official news sidebar.
