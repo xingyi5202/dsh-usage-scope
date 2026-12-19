@@ -37,6 +37,8 @@ The published schema-v2 JSON baseline stores the November 1 start as `searchFetc
 
 The 2026-10-17 V4.1-Flash-1017 serving update does not change token billing: continue using API model ID `deepseek-flash` at the existing Flash token prices. It does not create a new token-price period.
 
+The [2026-12-14 Flash-1214 release](https://api-docs.deepseek.com/news/news261214/) changes the serving version. The current English and Chinese pricing tables retain all 24 numeric model rates and both Search/Fetch request rates. No new token-price period is recorded.
+
 The plugin's Session estimate covers model token usage only. RC2 Session records do not provide a durable count of billable Search/Fetch successes, so these request fees are not estimated or added to the ledger.
 
 ## Billing periods

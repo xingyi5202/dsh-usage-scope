@@ -6,6 +6,7 @@ The English site without a language prefix is the canonical source. Chinese page
 
 | Date | Topic | Pricing information | Chinese page | English page |
 | --- | --- | --- | --- | --- |
+| 2026-12-14 | DeepSeek-V4.1-Flash-1214 release | Serving version updated; current Flash token and Search/Fetch request rates unchanged | [Chinese](https://api-docs.deepseek.com/zh-cn/news/news261214/) | [English](https://api-docs.deepseek.com/news/news261214/) |
 | 2026-11-13 | Full-suite application API release | No new model-token price rate announced | [Chinese](https://api-docs.deepseek.com/zh-cn/news/news261113/) | [English](https://api-docs.deepseek.com/news/news261113/) |
 | 2026-10-17 | DeepSeek-V4.1-Flash-1017 update and Search/Fetch API launch | API model ID deepseek-flash and token prices unchanged; each Search/Fetch endpoint is ¥5 / $0.75 per 1,000 successful requests, with a separate server-side billing start | [Chinese](https://api-docs.deepseek.com/zh-cn/news/news261017/) | [English](https://api-docs.deepseek.com/news/news261017/) |
 | 2026-09-10 | DeepSeek-V4.1-Flash release | States the new Flash prices and effective time | [Chinese](https://api-docs.deepseek.com/zh-cn/news/news260910/) | [English](https://api-docs.deepseek.com/news/news260910/) |

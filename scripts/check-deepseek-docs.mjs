@@ -1153,8 +1153,23 @@ export function compare(current, baseline) {
 	if (!Array.isArray(baseline.updates) || stableJson(current.updates) !== stableJson(baseline.updates)) {
 		if (!migrationRequired || Array.isArray(baseline.updates)) changedFacts.push("dated updates");
 	}
-	if (!baseline.tokenPricing || stableJson(current.tokenPricing) !== stableJson(baseline.tokenPricing)) {
-		if (!migrationRequired || baseline.tokenPricing) changedFacts.push("model token pricing");
+	if (!baseline.tokenPricing) {
+		if (!migrationRequired) changedFacts.push("model token pricing");
+	} else {
+		const separateVersions = (pricing) => {
+			const versions = {};
+			const models = {};
+			for (const [id, model] of Object.entries(pricing.models ?? {})) {
+				const { modelVersion, ...rates } = model;
+				versions[id] = modelVersion;
+				models[id] = rates;
+			}
+			return { versions, pricing: { ...pricing, models } };
+		};
+		const actual = separateVersions(current.tokenPricing);
+		const previous = separateVersions(baseline.tokenPricing);
+		if (stableJson(actual.versions) !== stableJson(previous.versions)) changedFacts.push("model version");
+		if (stableJson(actual.pricing) !== stableJson(previous.pricing)) changedFacts.push("model token pricing");
 	}
 	if (!baseline.searchFetchPricing || stableJson(current.searchFetchPricing) !== stableJson(baseline.searchFetchPricing)) {
 		if (!migrationRequired || baseline.searchFetchPricing) changedFacts.push("Search/Fetch pricing or server-side policy");

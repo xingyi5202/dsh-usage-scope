@@ -1,19 +1,19 @@
 {
   "schemaVersion": 3,
-  "checkedAt": "2026-11-26T02:59:33.224Z",
+  "checkedAt": "2026-12-19T15:58:56.159Z",
   "roots": {
     "zhCN": "https://api-docs.deepseek.com/zh-cn/",
     "en": "https://api-docs.deepseek.com/"
   },
   "queryLocale": "en",
   "newsSeeds": {
-    "zhCN": "https://api-docs.deepseek.com/zh-cn/news/news261113/",
-    "en": "https://api-docs.deepseek.com/news/news261113/"
+    "zhCN": "https://api-docs.deepseek.com/zh-cn/news/news261214/",
+    "en": "https://api-docs.deepseek.com/news/news261214/"
   },
   "sources": {
     "newsDirectory": {
-      "en": "https://api-docs.deepseek.com/news/news261113/",
-      "zhCN": "https://api-docs.deepseek.com/zh-cn/news/news261113/"
+      "en": "https://api-docs.deepseek.com/news/news261214/",
+      "zhCN": "https://api-docs.deepseek.com/zh-cn/news/news261214/"
     },
     "updates": "https://api-docs.deepseek.com/updates/",
     "tokenPricing": {
@@ -26,6 +26,10 @@
     }
   },
   "news": [
+    {
+      "path": "/news/news261214",
+      "titleEn": "DeepSeek-V4.1-Flash-1214 Release 2026/12/14"
+    },
     {
       "path": "/news/news261113",
       "titleEn": "DeepSeek Full-Suite App API Release 2026/11/13"
@@ -108,6 +112,10 @@
     }
   ],
   "updates": [
+    {
+      "date": "2026-12-14",
+      "title": "DeepSeek-V4.1-Flash-1214 Update"
+    },
     {
       "date": "2026-11-13",
       "title": "Releasing the full suite of application APIs"
@@ -213,7 +221,7 @@
     "unit": "per 1M tokens",
     "models": {
       "deepseek-flash": {
-        "modelVersion": "DeepSeek-V4.1-Flash-1017",
+        "modelVersion": "DeepSeek-V4.1-Flash-1214",
         "cny": {
           "cacheHit": {
             "offPeak": 0.02,
@@ -361,6 +369,10 @@
     {
       "href": "https://github.com/deepseek-ai/awesome-deepseek-agent/tree/main",
       "title": "Contribute Your Agent Integrations"
+    },
+    {
+      "href": "/news/news261214/",
+      "title": "DeepSeek-V4.1-Flash-1214 Release 2026/12/14"
     },
     {
       "href": "/news/news261113/",

@@ -2094,6 +2094,73 @@ test("missing or unreadable official configuration fails before credentials and 
 	}
 });
 
+test("official balance accepts coherent DSH labels and rejects mismatched declarations before resolving credentials", async () => {
+	const active = (name) => ({ id: "deepseek-official", name });
+	const configured = (displayName) => ({ provider: "deepseek-official", displayName, settingsNs: "llm-deepseek-api-key", settingsPath: [] });
+	const cases = [
+		["DeepSeek", "DeepSeek", true], ["DeepSeek API", "DeepSeek API", true],
+		["DeepSeek", "DeepSeek API", false], ["DeepSeek API", "DeepSeek", false],
+		["Other", "Other", false], [undefined, "DeepSeek API", false], ["DeepSeek API", undefined, false]
+	];
+	const originalFetch = globalThis.fetch;
+	try {
+		for (const [name, displayName, accepted] of cases) {
+			let credentialCalls = 0;
+			let apiCalls = 0;
+			const route = await makeBalanceRoute({
+				providers: [active(name)], configurableProviders: [configured(displayName)],
+				credentials: { async resolve(ref) { credentialCalls++; assert.equal(ref, "DEEPSEEK_API_KEY"); return { value: "test-only-key" }; } }
+			});
+			globalThis.fetch = async (url) => {
+				apiCalls++;
+				assert.equal(String(url), "https://api.deepseek.com/user/balance");
+				return new Response(JSON.stringify({ balance_infos: [] }));
+			};
+			const value = (await (await makeRpcRequest(route, VALID_BALANCE_RPC)).json()).result.value;
+			if (accepted) assert.equal(value.provider, "deepseek-official");
+			else assert.equal(value.error, "official-provider-unavailable");
+			assert.equal(credentialCalls, accepted ? 1 : 0);
+			assert.equal(apiCalls, accepted ? 1 : 0);
+		}
+		for (const options of [
+			{ providers: [active("DeepSeek API"), active("DeepSeek API")] },
+			{ configurableProviders: [configured("DeepSeek API"), configured("DeepSeek API")] },
+			{ configurableProviders: [{ ...configured("DeepSeek API"), settingsPath: ["nested"] }], providers: [active("DeepSeek API")] }
+		]) {
+			let calls = 0;
+			const route = await makeBalanceRoute({ ...options, credentials: { async resolve() { calls++; } } });
+			const value = (await (await makeRpcRequest(route, VALID_BALANCE_RPC)).json()).result.value;
+			assert.equal(value.error, "official-provider-unavailable");
+			assert.equal(calls, 0);
+		}
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("account balance remains independent of the official API-key declaration", async () => {
+	let accountCalls = 0;
+	let credentialCalls = 0;
+	const route = await makeBalanceRoute({
+		modelSelection: { next: { provider: "deepseek-account", model: "account-model" }, lastUsed: null },
+		providers: [{ id: "deepseek-official", name: "DeepSeek API" }],
+		configurableProviders: [{ provider: "deepseek-official", displayName: "DeepSeek API", settingsNs: "llm-deepseek-api-key", settingsPath: [] }],
+		credentials: { async resolve() { credentialCalls++; throw new Error("unexpected API-key lookup"); } },
+		account: { async getBalance(client) {
+			accountCalls++;
+			assert.equal(typeof client.version, "string");
+			assert.equal(typeof client.locale, "string");
+			assert.ok(Number.isFinite(client.timezoneOffsetSeconds));
+			return { status: "ready", value: [], bonusWallets: [] };
+		} }
+	});
+	const value = (await (await makeRpcRequest(route, VALID_BALANCE_RPC)).json()).result.value;
+	assert.equal(value.provider, "deepseek-account");
+	assert.equal(value.error, null);
+	assert.equal(accountCalls, 1);
+	assert.equal(credentialCalls, 0);
+});
+
 test("only the active official provider declaration and a valid credential reference are accepted", async () => {
 	for (const options of [
 		{ providers: [], error: "official-provider-unavailable" },

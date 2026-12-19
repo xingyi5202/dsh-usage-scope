@@ -6,7 +6,7 @@
 
 [English](README.md) | 中文
 
-> 本文件是与插件版本 `0.10.3` 对应的中文理解快照。发生冲突时，以英文版 `README.md` 为准；快照版本和同步状态见[本地化清单](docs/localization-manifest.json)。
+> 本文件是与插件版本 `0.10.4` 对应的中文理解快照。发生冲突时，以英文版 `README.md` 为准；快照版本和同步状态见[本地化清单](docs/localization-manifest.json)。
 
 这是一个运行于 DeepSeek Harness Desktop 应用、提供 DeepSeek 本地费用估算的 Cordis 插件。它保留 DSH 原生可展开会话统计，并增加 Session 与子智能体费用估算、DeepSeek 余额和当前计价时段。Host 根据 Session 用量事件和配置的模型价格计算估算值，不代表官方账单。余额通过 Host 侧 RPC 查询，API Key 不会进入 renderer 或 Session 日志。
 
@@ -42,6 +42,7 @@
 - 最低 Host 要求：DeepSeek Harness `v0.2.1-rc.1` 或更高版本。插件 `0.9.0` 实际完成运行时资格验证的是 DSH `v0.2.2-rc.1`、Host protocol 4，资格环境中的 Node 为 `v24.20.0`。`0.10.0` 变更插件身份和安装元数据，不扩展该运行时资格范围。
 - 版本范围允许加载并不表示更高版本已通过运行时资格验证。历史 RC.1 的资格结论仍仅适用于原测试范围；只有引入必需的 Host 能力或证实存在不兼容时，才提高最低版本。
 - 插件 `0.10.3` 在 DSH Desktop `v0.2.2-rc.5` 上通过了三项检查，覆盖会话费用先行显示、子智能体费用仍在读取时切换会话，以及新会话的计费栏布局。后续启用检查确认，已接受的插件成功加载，三项用量请求均收到响应。rc.5 的全面运行时资格验证仍未完成。[验证范围](DEVELOPMENT.md#desktop-validation-scope)
+- `0.10.4` 支持 DSH `v0.3.0-rc.4` 和 `v0.2.2-rc.5` 的官方 API 密钥提供方标签。隔离的 rc.4 Host 和 Web 渲染器加载了插件，Host 成功响应了三种用量范围。Desktop 已打开会话的计费栏布局与切换、真实账户余额访问尚未验证。全面运行时资格验证仍未完成。[兼容范围](DEVELOPMENT.md#0104-host-compatibility)
 - Desktop 使用独立的 `desktop` profile。安装后需在该 profile 启用费用配置。
 - 本地今日通过 DSH SessionQuery 读取当前 profile 的 Session 日志，不依赖 API Key 或账户登录认证。优先使用公开 `observeSession` 读取路径；不可用时回退到 `readSession`。Desktop renderer 提供本地 IANA 时区。
 - 插件使用 ESM JavaScript，依赖 `@deepseek-ai/schemastery` 和 `zod`。

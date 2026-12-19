@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.10.4] - 2026-12-19
+
+### Fixed
+
+- Recognize the coherent official API-key provider labels used by DSH 0.3.0-rc.4 when querying balance. Mixed or ambiguous declarations still fail closed.
+- Report model-version changes separately from numeric price changes in the upstream checker. Refresh the official Flash-1214 documentation baseline without changing token or request rates.
+
 ## [0.10.3] - 2026-12-03
 
 ### Fixed

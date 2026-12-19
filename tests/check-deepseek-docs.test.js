@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import {
 	SOURCE_URLS,
+	compare,
 	currentSnapshot,
 	runCheck
 } from "../scripts/check-deepseek-docs.mjs";
@@ -155,6 +156,19 @@ test("checker returns exit 2 when an official model token-price marker changes",
 	assert.ok(result.report.includes("[deepseek-docs] Changed model token pricing"));
 });
 
+test("model version and numeric token pricing changes are reported independently", () => {
+	for (const [version, price] of [[true, false], [false, true], [true, true]]) {
+		const current = structuredClone(BASELINE);
+		const model = current.tokenPricing.models["deepseek-flash"];
+		if (version) model.modelVersion = "DeepSeek-V4.1-Flash-test";
+		if (price) model.usd.cacheHit.offPeak += 0.001;
+		const result = compare(current, BASELINE);
+		assert.equal(result.hasChanges, true);
+		assert.equal(result.changedFacts.includes("model version"), version);
+		assert.equal(result.changedFacts.includes("model token pricing"), price);
+	}
+});
+
 test("checker returns exit 2 when a Search or Fetch request rate changes", async () => {
 	const changed = { ...BASE_SOURCES };
 	changed[SOURCE_URLS.enSearchFetchMarkdown] = replaceOnce(
@@ -278,7 +292,16 @@ test("the tracked schema-v3 baseline matches captured Search/Fetch and token-pri
 	const approved = JSON.parse(await readFile(baselinePath, "utf8"));
 	const candidate = await currentSnapshot(fetcherFor(BASE_SOURCES), FIXED_NOW);
 	assert.deepEqual(candidate.searchFetchPricing, approved.searchFetchPricing);
-	assert.deepEqual(candidate.tokenPricing, approved.tokenPricing);
+	assert.equal(candidate.tokenPricing.models["deepseek-flash"].modelVersion, "DeepSeek-V4.1-Flash-1017");
+	assert.equal(approved.tokenPricing.models["deepseek-flash"].modelVersion, "DeepSeek-V4.1-Flash-1214");
+	assert.equal(candidate.tokenPricing.models["deepseek-v4-pro"].modelVersion, "DeepSeek-V4-Pro-0813");
+	assert.equal(approved.tokenPricing.models["deepseek-v4-pro"].modelVersion, "DeepSeek-V4-Pro-0813");
+	for (const id of Object.keys(candidate.tokenPricing.models)) {
+		assert.deepEqual(candidate.tokenPricing.models[id].cny, approved.tokenPricing.models[id].cny);
+		assert.deepEqual(candidate.tokenPricing.models[id].usd, approved.tokenPricing.models[id].usd);
+	}
+	assert.ok(compare(candidate, approved).changedFacts.includes("model version"));
+	assert.ok(!compare(candidate, approved).changedFacts.includes("model token pricing"));
 });
 
 test("fixture assertions independently pin identifiers, representative prices, request rates, and billing time", async () => {
