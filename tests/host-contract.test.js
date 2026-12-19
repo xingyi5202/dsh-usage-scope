@@ -4666,3 +4666,246 @@ test("Tree permits a single stored contribution without a corpus listing", async
 		assert.ok(stats > 0);
 	} finally { harness.dispose(); }
 });
+
+test("catalog fast path follows checkpoint precedence and revalidates registration and live ownership", async (t) => {
+	for (const scenario of ["log", "checkpoint", "registration", "live-takeover", "projection-error", "missing-service"]) {
+		await t.test(scenario, async () => {
+			const now = Date.now();
+			const headers = ["bounded-root", "child", "other"].map((id, i) => ({ id, createdAt: now - i, isSeeded: false }));
+			const events = headers.map((_, i) => [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: [10, 20, 40][i], outputTokens: 1 })]);
+			const records = headers.map((header) => ({ header, revision: "r1" }));
+			const child = { id: "child", mode: "one-shot" }, other = { id: "other", mode: "one-shot" };
+			let keys = new Set(["subagentCatalog", "otherProjection"]);
+			let active, calls = 0, allReads = 0, closes = 0, changed = false;
+			const entered = deferred(), blocked = deferred();
+			const persistence = { identity: Symbol(), async list() { return records.slice(); },
+				async stat(id) { return records.find((r) => r.header.id === id); } };
+			const catalog = (id, cached) => id === "bounded-root" ? [cached && scenario === "checkpoint" ? other : child] : [];
+			const projections = {
+				summaryKeys: () => keys,
+				getProjectionsFromCache(header) {
+					return scenario === "checkpoint" ? { values: { subagentCatalog: catalog(header.id, true) } } : undefined;
+				},
+				getProjections(subject, selection) {
+					if (selection) return { values: { subagentCatalog: catalog(subject.header.id, false) },
+						meta: { subagentCatalog: { seq: subject.seq - 1 } } };
+					allReads++;
+					if (scenario === "projection-error") return { values: { subagentCatalog: catalog(subject.header.id, false) }, error: Error("other projection failed") };
+					return { values: { subagentCatalog: catalog(subject.header.id, false) } };
+				}
+			};
+			const services = { sessions: { get: (id) => id === "bounded-root" ? active : undefined, list: () => active ? [active] : [] },
+				sessionPersistence: persistence, sessionProjections: scenario === "missing-service" ? undefined : projections,
+				sessionData: { async open(id) {
+					const i = headers.findIndex((h) => h.id === id);
+					const data = { header: headers[i], inheritedEventCount: 0, async readEvents() { return events[i]; },
+						async close() { closes++; } };
+					if ((scenario === "registration" || scenario === "live-takeover") && id === "child" && !changed) {
+						changed = true; entered.resolve(); await blocked.promise;
+					}
+					return data;
+				} } };
+			const query = { readTitleSnapshots() {}, listSessions: () => records, observeSession() {
+				if (!active) throw Error("unexpected observation");
+				return { source: "live", cursor: active.seq - 1, header: headers[0], inheritedEventCount: 0,
+					events: events[0], [Symbol.dispose]() {} };
+			} };
+			const subagents = { async listDescendants() {
+				calls++;
+				if (scenario === "projection-error") return [{ kind: "diagnostic", id: "child", reason: "corrupt" }];
+				return [{ kind: "child", ...(scenario === "checkpoint" ? other : child) }];
+			} };
+			const harness = await makeBoundedUsageHarness(query, subagents, services);
+			try {
+				const pending = harness.read("tree", { force: true });
+				if (scenario === "registration" || scenario === "live-takeover") {
+					await entered.promise;
+					if (scenario === "registration") keys = new Set(["subagentCatalog", "otherProjection"]);
+					else active = { header: headers[0], seq: 2, inheritedEventCount: 0,
+						async readEvents() { return events[0]; } };
+					blocked.resolve();
+					assert.equal((await pending).tree.status, "unavailable");
+					active = undefined;
+				} else {
+					const value = await pending;
+					if (scenario === "projection-error") {
+						assert.notEqual(value.tree.status, "ready");
+						assert.ok(calls > 0, "use the authoritative diagnostic");
+					} else {
+						assert.equal(value.tree.status, "ready");
+						assert.equal(value.tree.tokens.uncachedInput, scenario === "checkpoint" ? 50 : 30);
+						if (scenario === "checkpoint") assert.equal(allReads, 0, "use the checkpoint for discovery");
+						if (scenario === "missing-service") assert.ok(calls > 0);
+						if (scenario === "log") assert.ok(allReads > 0);
+					}
+				}
+				assert.ok(closes > 0);
+			} finally { blocked.resolve(); harness.dispose(); }
+		});
+	}
+});
+
+test("cancelled blocked stored reads do not starve independent Session or healthy retries", async () => {
+	const now = Date.now();
+	const headers = ["blocked-a", "blocked-b", "blocked-c", "bounded-root"].map((id, i) => ({ id, createdAt: now - i, isSeeded: false }));
+	let events = [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 10, outputTokens: 1 })];
+	const entered = deferred(), blocked = deferred();
+	let count = 0, healthyOpens = 0;
+	const records = headers.map((header) => ({ header, revision: "r1" }));
+	const services = { sessions: { get: () => undefined, list: () => [] },
+		sessionPersistence: { identity: Symbol(), async list() { return records; }, async stat(id) { return records.find((r) => r.header.id === id); } },
+		sessionData: { async open(id) {
+			if (id.startsWith("blocked")) { if (++count === 2) entered.resolve(); await blocked.promise; }
+			else healthyOpens++;
+			return { header: headers.find((h) => h.id === id), inheritedEventCount: 0, async readEvents() { return events; }, async close() {} };
+		} } };
+	const query = { observeSession() { throw Error("unexpected"); }, listSessions: () => records };
+	const harness = await makeBoundedUsageHarness(query, makeTreeSubagents([]), services);
+	const controller = new AbortController();
+	try {
+		const pending = harness.read("local", { force: true, signal: controller.signal }).catch(() => null);
+		await entered.promise;
+		const session = await harness.read("session", { force: true });
+		assert.equal(session.session.status, "ready", "Session has an independent lane");
+		controller.abort();
+		await pending;
+		records[3].revision = "r2";
+		events = [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 20, outputTokens: 2 })];
+		const beforeRetry = healthyOpens;
+		const retry = await harness.read("session", { force: true });
+		assert.equal(retry.session.tokens.uncachedInput, 20, "cancelled backend does not block a healthy retry");
+		assert.equal(healthyOpens, beforeRetry + 1, "retry opens the changed source");
+	} finally { controller.abort(); blocked.resolve(); harness.dispose(); }
+});
+
+test("standalone daily work never consumes the independent Session lane", async () => {
+	const now = Date.now();
+	const ids = ["daily-a", "daily-b", "daily-c", "bounded-root"];
+	const headers = ids.map((id, i) => ({ id, createdAt: now - i, isSeeded: false }));
+	const records = headers.map((header) => ({ header, revision: "r1" }));
+	const events = new Map(ids.map((id, i) => [id, [
+		treeRequestHeader(0, now),
+		treeMessage(1, now, { inputTokens: (i + 1) * 10, outputTokens: 1 })
+	]]));
+	const held = new Set(ids.slice(0, 3));
+	const gate = deferred(), twoHeld = deferred(), sessionOpened = deferred();
+	let heldOpens = 0, dailyFinished = false, opens = 0, closes = 0;
+	const services = {
+		sessions: { get: () => undefined, list: () => [] },
+		sessionPersistence: { identity: Symbol(), async list() { return records; },
+			async stat(id) { return records.find((row) => row.header.id === id); } },
+		sessionData: { async open(id) {
+			opens++;
+			if (held.has(id)) {
+				heldOpens++;
+				if (heldOpens === 2) twoHeld.resolve();
+				await gate.promise;
+			} else if (id === "bounded-root") sessionOpened.resolve();
+			return { header: headers[ids.indexOf(id)], inheritedEventCount: 0,
+				async readEvents() { return events.get(id); }, async close() { closes++; } };
+		} }
+	};
+	const query = { listSessions() { return records; }, observeSession() { throw Error("unexpected"); } };
+	const harness = await makeBoundedUsageHarness(query, makeTreeSubagents([]), services);
+	try {
+		const daily = harness.read("daily", { force: true }).then((value) => { dailyFinished = true; return value; });
+		await twoHeld.promise;
+		const session = await harness.read("session", { sessionId: "bounded-root" });
+		await sessionOpened.promise;
+		assert.equal(session.session.status, "ready");
+		assert.equal(session.session.tokens.uncachedInput, 40);
+		assert.equal(dailyFinished, false, "standalone Local work remains pending while its source gates are held");
+		gate.resolve();
+		const result = await daily;
+		assert.equal(result.status, "ready");
+		assert.equal(result.sessionCount, 4);
+		assert.equal(result.currentSession.status, "ready");
+		assert.ok(result.totals.CNY > 0);
+		assert.equal(opens, closes, "all public read handles close exactly once");
+		assert.equal(harness.clock.pending, 0);
+	} finally { gate.resolve(); harness.dispose(); }
+});
+
+test("concurrent catalog misses stay bound to the registration that produced their rows", async () => {
+	const now = Date.now();
+	const ids = ["root-a", "root-b", "shared", "old-child", "new-child"];
+	const headers = ids.map((id, i) => ({ id, createdAt: now - i, isSeeded: false }));
+	const records = headers.map((header) => ({ header, revision: "r1" }));
+	const tokenCounts = new Map([["root-a", 20], ["root-b", 20], ["shared", 30], ["old-child", 40], ["new-child", 80]]);
+	const events = new Map(ids.map((id) => [id, [treeRequestHeader(0, now),
+		treeMessage(1, now, { inputTokens: tokenCounts.get(id), outputTokens: 1 })]]));
+	const edge = (id) => ({ id, mode: "one-shot" });
+	const sharedProjected = deferred(), releaseFirstClose = deferred();
+	let registration = "old", heldFirstClose = false, projectionCalls = 0, fallbackCalls = 0, opens = 0, closes = 0;
+	let keys = new Set(["subagentCatalog", "testProjection"]);
+	const persistence = { identity: Symbol(), async list() { return records; },
+		async stat(id) { return records.find((row) => row.header.id === id); } };
+	const services = {
+		sessions: { get: () => undefined, list: () => [] },
+		sessionPersistence: persistence,
+		sessionProjections: {
+			summaryKeys: () => keys,
+			getProjectionsFromCache() { return undefined; },
+			getProjections(subject) {
+				projectionCalls++;
+				const id = subject.header.id;
+				const children = id === "root-a" || id === "root-b" ? [edge("shared")]
+					: id === "shared" ? [edge(registration === "old" ? "old-child" : "new-child")] : [];
+				return { values: { subagentCatalog: children } };
+			}
+		},
+		sessionData: { async open(id) {
+			opens++;
+			let projected = false;
+			return {
+				header: headers[ids.indexOf(id)], inheritedEventCount: 0,
+				async readEvents() { return events.get(id); },
+				async close() {
+					closes++;
+					if (id === "shared" && projected && registration === "old" && !heldFirstClose) {
+						heldFirstClose = true;
+						sharedProjected.resolve();
+						await releaseFirstClose.promise;
+					}
+				},
+				// The production reader obtains projections from this same opened,
+				// revision-validated data cut.
+				markProjected() { projected = true; }
+			};
+		} }
+	};
+	// Mark the actual data object only when the full-projection miss is read.
+	const originalGetProjections = services.sessionProjections.getProjections;
+	services.sessionProjections.getProjections = function (subject, selection) {
+		const snapshot = originalGetProjections.call(this, subject, selection);
+		if (!selection && subject.header.id === "shared") subject.markProjected?.();
+		return snapshot;
+	};
+	const query = { readTitleSnapshots() {}, listSessions() { return records; },
+		observeSession() { throw Error("unexpected"); } };
+	const subagents = { async listDescendants() {
+		fallbackCalls++;
+		throw Error("fast catalog path should be supported");
+	} };
+	const harness = await makeBoundedUsageHarness(query, subagents, services);
+	try {
+		const first = harness.read(["tree"], { force: true, sessionId: "root-a" });
+		await sharedProjected.promise;
+		registration = "new";
+		keys = new Set(["subagentCatalog", "testProjection"]);
+		const second = harness.read(["tree"], { force: true, sessionId: "root-b" });
+		const current = await second;
+		assert.equal(current.tree.status, "ready");
+		assert.equal(current.tree.tokens.uncachedInput, 130, "new registration includes the current child");
+		releaseFirstClose.resolve();
+		const stale = await first;
+		assert.equal(stale.tree.status, "unavailable", "the old traversal cannot publish under the new registration");
+		const forced = await harness.read(["tree"], { force: true, sessionId: "root-b" });
+		assert.equal(forced.tree.status, "ready");
+		assert.equal(forced.tree.tokens.uncachedInput, 130, "forced refresh cannot reuse stale membership");
+		assert.equal(fallbackCalls, 0);
+		assert.ok(projectionCalls > 0);
+		assert.equal(opens, closes, "all read handles close once across both traversals");
+		assert.equal(harness.clock.pending, 0);
+	} finally { releaseFirstClose.resolve(); harness.dispose(); }
+});

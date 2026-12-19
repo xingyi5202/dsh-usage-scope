@@ -17,7 +17,7 @@ The project and installable DSH package are named `dsh-usage-scope`. Its Host an
 - Estimates the open Session's cost from its own provider usage events, including attempt, stream, and retry replacement semantics, and excludes fork-inherited history.
 - Shows descendant-only Subagents accounting from authoritative DSH subagent membership; no parent/header inference.
 - Shows cumulative and current client-local-day cost, an independent Local Today profile total, and the selected provider's balance in CNY and USD.
-- Reuses verified Session totals on refresh and after small updates. The first Tree or Local Today calculation can still take time on a large profile.
+- Reuses verified Session totals and reads related usage and subagent catalogs together where supported. The first Local Today calculation can still take time on a large profile.
 - Replays each event using its historical model price, cache buckets, output tokens, and Beijing-time pricing period.
 - Shows the current Beijing date type and pricing period: weekday peak/off-peak, weekend off-peak, or a named statutory holiday. The interface displays localized holiday names.
 - Saturday, Sunday (including makeup workdays), and bundled Chinese statutory holidays always use off-peak prices. Complete custom prices can be supplied for built-in or additional models.

@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
-- Reuse verified Session totals for faster usage refreshes and small live updates. Large profiles can still take time to calculate Tree and Local Today on first demand.
+- Reuse verified Session totals and share validated reads with subagent discovery to speed up Tree and Local Today. Large profiles can still take time on first demand.
 
 ## [0.10.4] - 2026-12-19
 

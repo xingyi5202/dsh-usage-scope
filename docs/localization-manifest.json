@@ -10,8 +10,8 @@
       "snapshotVersion": "0.10.4",
       "type": "release-scoped comprehension snapshot",
       "synchronizedOn": "2026-12-19",
-      "canonicalSha256": "1fe1404081100af40fb2030c5b3de5abb6786c4ca83187e3ebbe079813241926",
-      "snapshotSha256": "b22d48e42b2c1fe0548a01a74392f6e6139e2f43b6b1ac671c1afa8a21590836"
+      "canonicalSha256": "c14ddf4b9efc8c85e659b58ce9b159b80aae41f9185f375d3265f513bd644f50",
+      "snapshotSha256": "89628dfdf55823b77797660e8efde1f2410890e3e09b0192122cf676863860ac"
     }
   ],
   "synchronizationRules": [
