@@ -3626,7 +3626,7 @@ function makeUsageDeadlineClock() {
 
 const flushUsageWork = () => new Promise((resolve) => setImmediate(resolve));
 
-async function makeBoundedUsageHarness(sessionQuery, subagents = makeTreeSubagents([])) {
+async function makeBoundedUsageHarness(sessionQuery, subagents = makeTreeSubagents([]), services = {}) {
 	const clock = makeUsageDeadlineClock();
 	const routes = new Map();
 	const disposers = [];
@@ -3635,7 +3635,7 @@ async function makeBoundedUsageHarness(sessionQuery, subagents = makeTreeSubagen
 		get(name) {
 			if (name === "sessionQuery") return sessionQuery;
 			if (name === "subagents") return subagents;
-			return undefined;
+			return services[name];
 		},
 		effect(effect) {
 			const dispose = effect();
@@ -4270,4 +4270,399 @@ test("PERF01 observation and API-absent fallback preserve complete billing and v
 	assert.equal(value.local.sessionCount, 3, "inherited-only history is not a fourth contributing Session");
 	assert.equal(value.local.tokens.uncachedInput, 600);
 	fallback.dispose(); observed.dispose();
+});
+
+test("usage revisions reuse detached folds and apply live replacements across scopes", async () => {
+	const now = Date.now();
+	const header = { id: "bounded-root", createdAt: now, isSeeded: false };
+	const events = [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 100, outputTokens: 10 })];
+	let reads = 0;
+	const ranges = [];
+	const live = {
+		header, inheritedEventCount: 0,
+		get seq() { return events.length; },
+		async readEvents(from, to) { ranges.push([from, to]); return events.slice(from, to); }
+	};
+	const active = new Map([[header.id, live]]);
+	const services = {
+		sessions: { get: (id) => active.get(id), list: () => [...active.values()] },
+		sessionPersistence: { identity: Symbol(), async list() { return []; }, async stat() { return undefined; } },
+		sessionProjections: { getProjections: () => ({ values: { subagentCatalog: [] }, meta: { subagentCatalog: { seq: live.seq - 1 } } }) }
+	};
+	const query = {
+		listSessions() { return [{ header }]; },
+		observeSession(id) {
+			reads++;
+			const subject = active.get(id);
+			if (!subject) throw new Error("detached");
+			const cursor = subject.seq - 1;
+			return { source: "live", cursor, header, inheritedEventCount: 0, events: events.slice(), [Symbol.dispose]() {} };
+		}
+	};
+	let discoveries = 0;
+	const harness = await makeBoundedUsageHarness(query, { async listDescendants() { discoveries++; return []; } }, services);
+	try {
+		const first = await harness.read("full", { force: true });
+		assertUsageReady(first, "full");
+		const initialReads = reads;
+		const repeated = await harness.read("full", { force: true });
+		assert.equal(repeated.local.tokens.uncachedInput, 100);
+		assert.equal(reads, initialReads, "unchanged sources do not reobserve");
+		assert.equal(discoveries, 1, "unchanged catalog is reused");
+		events.push(treeMessage(2, now, { inputTokens: 200, outputTokens: 20 }));
+		const changed = await harness.read("full", { force: true });
+		assertUsageReady(changed, "full");
+		for (const scope of ["session", "tree", "local"]) assert.equal(changed[scope].tokens.uncachedInput, 200);
+		assert.deepEqual(ranges, [[2, 3]], "one shared append read serves all scopes");
+		assert.equal(discoveries, 1, "unchanged live catalog survives unrelated usage append");
+		active.delete(header.id);
+		const detached = await harness.read("full", { force: true });
+		assert.equal(detached.session.status, "unavailable");
+		assert.equal(detached.local.tokens.uncachedInput, 0);
+	} finally { harness.dispose(); }
+});
+
+test("usage stored revisions, replacement and detached live listings fail safely", async () => {
+	const now = Date.now();
+	const header = { id: "bounded-root", createdAt: now, isSeeded: false };
+	let events = [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 10, outputTokens: 1 })];
+	let revision = "r1", opens = 0, changedDuringOpen = false, detached = false;
+	const staleLive = { header, seq: 2, inheritedEventCount: 0 };
+	const persistence = {
+		identity: Symbol(),
+		async list() { return detached ? [] : [{ header, revision }]; },
+		async stat() { return detached ? undefined : { header, revision }; }
+	};
+	const services = {
+		sessions: { get: () => undefined, list: () => detached ? [staleLive] : [] },
+		sessionPersistence: persistence,
+		sessionData: { async open() {
+			opens++;
+			if (changedDuringOpen) revision = "r3";
+			return { header, inheritedEventCount: 0, async readEvents() { return events.slice(); } };
+		} }
+	};
+	const query = {
+		listSessions() { return [{ header }]; },
+		observeSession() { throw new Error("no live source"); }
+	};
+	const harness = await makeBoundedUsageHarness(query, makeTreeSubagents([]), services);
+	try {
+		const first = await harness.read("local", { force: true });
+		assert.equal(first.local.tokens.uncachedInput, 10);
+		assert.equal(opens, 1);
+		await harness.read("local", { force: true });
+		assert.equal(opens, 1);
+		events = [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 20, outputTokens: 1 })];
+		revision = "r2";
+		assert.equal((await harness.read("local", { force: true })).local.tokens.uncachedInput, 20);
+		assert.equal(opens, 2);
+		services.sessionPersistence = { ...persistence, identity: Symbol() };
+		await harness.read("local", { force: true });
+		assert.equal(opens, 3, "equal revision from another service is not proof");
+		revision = "r4"; changedDuringOpen = true;
+		assert.equal((await harness.read("local", { force: true })).local.status, "unavailable");
+		changedDuringOpen = false; detached = true;
+		assert.equal((await harness.read("local", { force: true })).local.status, "unavailable",
+			"a live listing that detached before the read is not a stored proof");
+	} finally { harness.dispose(); }
+});
+
+test("usage cancellation stops a superseded source flight without aborting its successor", async () => {
+	const now = Date.now(), header = { id: "bounded-root", createdAt: now, isSeeded: false };
+	const events = [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 10, outputTokens: 1 })];
+	const live = { header, inheritedEventCount: 0, get seq() { return events.length; } };
+	const pending = [], signals = [], leases = [];
+	const query = { observeSession(_id, { signal }) {
+		const wait = deferred();
+		pending.push(wait); signals.push(signal);
+		return wait.promise;
+	} };
+	const services = { sessions: { get: () => live, list: () => [live] } };
+	const harness = await makeBoundedUsageHarness(query, makeTreeSubagents([]), services);
+	const controller = new AbortController();
+	try {
+		const first = harness.read("session", { signal: controller.signal });
+		await flushUsageWork();
+		events.push(treeMessage(2, now, { inputTokens: 20, outputTokens: 2 }));
+		const second = harness.read("tree");
+		await flushUsageWork();
+		assert.equal(pending.length, 2);
+		controller.abort();
+		assertUsageUnavailable(await first, "session");
+		await flushUsageWork();
+		assert.equal(signals[0].aborted, true);
+		assert.equal(signals[1].aborted, false);
+		pending[0].resolve(perfOwnedObservation(treeSnapshot(header.id, 0, events.slice(0, 2)), leases));
+		pending[1].resolve({ ...perfOwnedObservation(treeSnapshot(header.id, 0, events), leases), source: "live", cursor: 2 });
+		assertUsageReady(await second, "tree");
+		await flushUsageWork();
+		assertPerfLeasesReleased(leases);
+	} finally { harness.dispose(); }
+});
+
+test("usage catalog changes invalidate Tree independently of log revision", async () => {
+	const now = Date.now();
+	const rootHeader = { id: "bounded-root", createdAt: now, isSeeded: false };
+	const childHeader = { id: "child", createdAt: now, isSeeded: false };
+	const headers = [rootHeader, childHeader];
+	const logs = new Map(headers.map((header) => [header.id, [
+		treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 10, outputTokens: 1 })
+	]]));
+	let catalog = [], calls = 0;
+	const keys = new Set(["subagentCatalog"]);
+	const services = {
+		sessions: { get: () => undefined, list: () => [] },
+		sessionPersistence: { identity: Symbol(), async list() { return headers.map((header) => ({ header, revision: "fixed" })); },
+			async stat(id) { return { header: headers.find((header) => header.id === id), revision: "fixed" }; } },
+		sessionData: { async open(id) { return { header: headers.find((header) => header.id === id),
+			inheritedEventCount: 0, async readEvents() { return logs.get(id); } }; } },
+		sessionProjections: { summaryKeys: () => keys, getProjectionsFromCache(header) {
+			return { values: { subagentCatalog: header === rootHeader ? catalog : [] } };
+		} }
+	};
+	const query = { listSessions() { return headers.map((header) => ({ header })); }, observeSession() { throw Error("unexpected"); } };
+	const subagents = { async listDescendants() { calls++; return catalog.map(({ id, mode }) => ({ kind: "child", id, mode })); } };
+	const harness = await makeBoundedUsageHarness(query, subagents, services);
+	try {
+		const initial = await harness.read("tree", { force: true });
+		assert.equal(initial.tree.tokens.uncachedInput, 10);
+		await harness.read("tree", { force: true });
+		assert.equal(calls, 1);
+		catalog = [{ id: "child", mode: "one-shot" }];
+		const updated = await harness.read("tree", { force: true });
+		assert.equal(updated.tree.tokens.uncachedInput, 20);
+		assert.equal(calls, 2, "changed cached projection requires authoritative discovery");
+		services.sessionPersistence.list = async () => { throw Error("unrelated listing failure"); };
+		const fallback = await harness.read("tree", { force: true });
+		assert.equal(fallback.tree.status, "unavailable", "multiple stored contributions require a common listing");
+	} finally { harness.dispose(); }
+});
+
+test("usage rechecks contributing cuts after queued reads and never publishes stale ready", async (t) => {
+	for (const mode of ["local", "daily", "full", "tree"]) {
+		for (const change of ["delete", "replace", "live-advance", "detach", "attach"]) {
+			await t.test(`${mode}: ${change}`, async () => {
+				const now = Date.now();
+				// Newest first, as in SessionQuery. The fifth read is a cached cut
+				// when the first batch is blocked on a newly changed source.
+				const records = Array.from({ length: 5 }, (_, index) => {
+					const id = index === 4 ? "bounded-root" : `usage-${index}`;
+					return { header: { id, createdAt: now - index, isSeeded: false }, revision: "r1",
+						events: [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 10, outputTokens: 1 })] };
+				});
+				const root = records[4];
+				const live = { header: root.header, inheritedEventCount: 0,
+					get seq() { return root.events.length; }, async readEvents(from, to) { return root.events.slice(from, to); } };
+				let active = change === "live-advance" || change === "detach" ? live : null;
+				const blocked = deferred(), entered = deferred();
+				let block = false;
+				const persistence = { identity: Symbol(),
+					async list() { return records.filter((r) => !r.deleted).map(({ header, revision }) => ({ header, revision })); },
+					async stat(id) { return this.list().then((rows) => rows.find((r) => r.header.id === id)); } };
+				const services = {
+					sessions: { get: (id) => id === root.header.id ? active : undefined, list: () => active ? [active] : [] },
+					sessionPersistence: persistence,
+					sessionData: { async open(id) {
+						const record = records.find((r) => r.header.id === id && !r.deleted);
+						if (!record) throw Error("missing");
+						if (block && record === records[0]) { entered.resolve(); await blocked.promise; }
+						return { header: record.header, inheritedEventCount: 0, async readEvents() { return record.events.slice(); } };
+					} },
+					sessionProjections: { summaryKeys: () => keys, getProjections: () => ({ values: { subagentCatalog: [] }, meta: { subagentCatalog: { seq: live.seq - 1 } } }),
+						getProjectionsFromCache: () => ({ values: { subagentCatalog: [] } }) }
+				};
+				const keys = new Set(["subagentCatalog"]);
+				const query = { listSessions: () => records.filter((r) => !r.deleted), observeSession(id) {
+					if (id !== root.header.id || !active) throw Error("missing");
+					return { source: "live", cursor: active.seq - 1, header: root.header, inheritedEventCount: 0,
+						events: root.events.slice(), [Symbol.dispose]() {} };
+				} };
+				const subagents = { async listDescendants() { return records.slice(0, 4).filter((r) => !r.deleted)
+					.map((r) => ({ kind: "child", id: r.header.id, mode: "one-shot" })); } };
+				const harness = await makeBoundedUsageHarness(query, subagents, services);
+				try {
+					await harness.read("full", { force: true });
+					// Tree reads its root before the blocked child. Local and daily
+					// encounter the root after the first batch.
+					records[0].revision = "r2"; block = true;
+					const pending = harness.read(mode, { force: true });
+					await entered.promise;
+					if (change === "delete") root.deleted = true;
+					if (change === "replace") { root.revision = "r2"; root.events = [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 20, outputTokens: 2 })]; }
+					if (change === "live-advance") root.events.push(treeMessage(2, now, { inputTokens: 20, outputTokens: 2 }));
+					if (change === "detach") { active = null; root.deleted = true; }
+					if (change === "attach") active = live;
+					blocked.resolve();
+					const result = await pending;
+					const scope = mode === "daily" ? result : mode === "tree" ? result.tree : result.local;
+					if ((change === "live-advance" || change === "attach") && scope.status === "ready") {
+						assert.notEqual(mode, "tree", "the earlier Tree root cannot remain ready");
+						const expectedTokens = change === "live-advance" ? 60 : 50;
+						assert.equal(mode === "daily" ? scope.totals.CNY : scope.tokens.uncachedInput,
+							mode === "daily" ? (await harness.read("daily", { force: true })).totals.CNY : expectedTokens,
+							"a later live cut must contain the current usage");
+					} else assert.equal(scope.status, "unavailable", "a changed earlier or cached cut cannot be ready");
+				} finally { blocked.resolve(); harness.dispose(); }
+			});
+		}
+	}
+});
+
+test("usage validates sources after fallback discovery and other awaited proofs", async (t) => {
+	for (const mode of ["tree", "full"]) for (const listing of mode === "full" ? ["healthy"] : ["healthy", "unavailable"]) {
+		for (const change of ["advance", "detach", "stored-replace", "stored-delete"]) {
+			await t.test(`${mode} ${listing} ${change}`, async () => {
+				// Full needs a healthy listing to provide its Local scope.
+				const now = Date.now(), header = { id: "bounded-root", createdAt: now, isSeeded: false };
+				let events = [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 10, outputTokens: 1 })];
+				let active = !change.startsWith("stored"), exists = true, revision = "r1", calls = 0;
+				let live = { header, inheritedEventCount: 0, get seq() { return events.length; },
+					async readEvents(from, to) { return events.slice(from, to); } };
+				const entered = deferred(), blocked = deferred();
+				const persistence = { identity: Symbol(), async list() {
+					if (listing === "unavailable") throw Error("listing unavailable");
+					return exists ? [{ header, revision }] : [];
+				}, async stat() { return exists ? { header, revision } : undefined; } };
+				const services = { sessions: { get: () => active ? live : undefined, list: () => active ? [live] : [] },
+					sessionPersistence: persistence, sessionData: { async open() { return { header, inheritedEventCount: 0,
+						async readEvents() { return events.slice(); } }; } } };
+				const query = { listSessions: () => exists ? [{ header }] : [], observeSession() {
+					if (!active) throw Error("detached");
+					return { source: "live", cursor: live.seq - 1, header, inheritedEventCount: 0,
+						events: events.slice(), [Symbol.dispose]() {} };
+				} };
+				const subagents = { async listDescendants() {
+					if (++calls === 2) { entered.resolve(); await blocked.promise; }
+					return [];
+				} };
+				const harness = await makeBoundedUsageHarness(query, subagents, services);
+				try {
+					const pending = harness.read(mode, { force: true });
+					await entered.promise;
+					if (change === "advance") events.push(treeMessage(2, now, { inputTokens: 20, outputTokens: 2 }));
+					if (change === "detach") { active = false; exists = false; }
+					if (change.startsWith("stored")) {
+						active = false;
+						if (change === "stored-delete") exists = false;
+						else { revision = "r2"; events = [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 20, outputTokens: 2 })]; }
+					}
+					blocked.resolve();
+					const value = await pending;
+					assert.notEqual(value.tree.status, "ready", "the earlier root must be rejected after discovery");
+					if (mode === "full") {
+						assert.equal(value.local.status, "unavailable");
+						assert.equal(value.session.status, "unavailable");
+					}
+					active = true; exists = true; revision = "r3";
+					events = [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 20, outputTokens: 2 })];
+				live = { header, inheritedEventCount: 0, get seq() { return events.length; },
+					async readEvents(from, to) { return events.slice(from, to); } };
+					const next = await harness.read(mode, { force: true });
+					assert.equal(next.tree.tokens.uncachedInput, 20);
+					if (mode === "full") assert.equal(next.local.tokens.uncachedInput, 20);
+				} finally { blocked.resolve(); harness.dispose(); }
+			});
+		}
+	}
+});
+
+test("usage rechecks live ownership after a later stored proof waits", async () => {
+	const now = Date.now(), rootHeader = { id: "bounded-root", createdAt: now, isSeeded: false };
+	const childHeader = { id: "child", createdAt: now - 1, isSeeded: false };
+	const rootEvents = [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 10, outputTokens: 1 })];
+	const childEvents = [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 10, outputTokens: 1 })];
+	const live = { header: rootHeader, inheritedEventCount: 0, get seq() { return rootEvents.length; } };
+	const entered = deferred(), blocked = deferred();
+	let validating = false, block = true, discoveries = 0;
+	const services = {
+		sessions: { get: (id) => id === rootHeader.id ? live : undefined, list: () => [live] },
+		sessionPersistence: { identity: Symbol(), async list() { throw Error("listing unavailable"); },
+			async stat(id) {
+				if (validating && block && id === childHeader.id) { entered.resolve(); await blocked.promise; }
+				return id === childHeader.id ? { header: childHeader, revision: "r1" } : undefined;
+			} },
+		sessionData: { async open() { return { header: childHeader, inheritedEventCount: 0, async readEvents() { return childEvents; } }; } }
+	};
+	const query = { observeSession() { return { source: "live", cursor: live.seq - 1, header: rootHeader,
+		inheritedEventCount: 0, events: rootEvents.slice(), [Symbol.dispose]() {} }; } };
+	const subagents = { async listDescendants() {
+		if (++discoveries % 2 === 0) validating = true;
+		return [{ kind: "child", id: childHeader.id, mode: "one-shot" }];
+	} };
+	const harness = await makeBoundedUsageHarness(query, subagents, services);
+	try {
+		const pending = harness.read("tree", { force: true });
+		await entered.promise;
+		rootEvents.push(treeMessage(2, now, { inputTokens: 20, outputTokens: 2 }));
+		block = false; blocked.resolve();
+		assert.equal((await pending).tree.status, "unavailable");
+		const next = await harness.read("tree", { force: true });
+		assert.equal(next.tree.status, "ready");
+		assert.equal(next.tree.tokens.uncachedInput, 30);
+	} finally { blocked.resolve(); harness.dispose(); }
+});
+
+test("Tree requires a fresh listing for multiple stored contributions", async (t) => {
+	for (const listing of ["unavailable", "healthy"]) await t.test(listing, async () => {
+		const now = Date.now();
+		const headers = ["bounded-root", "child"].map((id, i) => ({ id, createdAt: now - i, isSeeded: false }));
+		const events = [10, 4].map((inputTokens) => [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens, outputTokens: 1 })]);
+		const revisions = ["r1", "r1"];
+		let available = listing === "healthy", validating = false, finalStats = 0;
+		const persistence = { identity: Symbol(), async list() {
+			if (!available) throw Error("listing unavailable");
+			return headers.map((header, i) => ({ header, revision: revisions[i] }));
+		}, async stat(id) {
+			const i = headers.findIndex((header) => header.id === id);
+			if (validating) finalStats++;
+			return { header: headers[i], revision: revisions[i] };
+		} };
+		const services = { sessions: { get: () => undefined, list: () => [] }, sessionPersistence: persistence,
+			sessionData: { async open(id) { const i = headers.findIndex((h) => h.id === id);
+				return { header: headers[i], inheritedEventCount: 0, async readEvents() { return events[i]; } }; } } };
+		const query = { listSessions: () => headers.map((header) => ({ header })), observeSession() { throw Error("unexpected"); } };
+		let discoveries = 0;
+		const subagents = { async listDescendants() {
+			// With no catalog proof the second discovery is the final fallback.
+			if (++discoveries % 2 === 0) validating = true;
+			return [{ kind: "child", id: "child", mode: "one-shot" }];
+		} };
+		const harness = await makeBoundedUsageHarness(query, subagents, services);
+		try {
+			const result = await harness.read("tree", { force: true });
+			if (listing === "unavailable") {
+				assert.equal(result.tree.status, "unavailable");
+				assert.equal(finalStats, 0, "no independent stat fan-out for the final cut");
+			} else {
+				assert.equal(result.tree.status, "ready");
+				assert.equal(result.tree.tokens.uncachedInput, 14);
+				assert.equal(finalStats, 0);
+			}
+			revisions[0] = "r2";
+			events[0] = [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 20, outputTokens: 2 })];
+			available = true; validating = false;
+			const recovered = await harness.read("tree", { force: true });
+			assert.equal(recovered.tree.status, "ready");
+			assert.equal(recovered.tree.tokens.uncachedInput, 24);
+		} finally { harness.dispose(); }
+	});
+});
+
+test("Tree permits a single stored contribution without a corpus listing", async () => {
+	const now = Date.now(), header = { id: "bounded-root", createdAt: now, isSeeded: false };
+	const events = [treeRequestHeader(0, now), treeMessage(1, now, { inputTokens: 10, outputTokens: 1 })];
+	let stats = 0;
+	const services = { sessions: { get: () => undefined, list: () => [] },
+		sessionPersistence: { identity: Symbol(), async list() { throw Error("unavailable"); },
+			async stat() { stats++; return { header, revision: "r1" }; } },
+		sessionData: { async open() { return { header, inheritedEventCount: 0, async readEvents() { return events; } }; } } };
+	const query = { observeSession() { throw Error("unexpected"); } };
+	const harness = await makeBoundedUsageHarness(query, makeTreeSubagents([]), services);
+	try {
+		const result = await harness.read("tree", { force: true });
+		assert.equal(result.tree.status, "ready");
+		assert.equal(result.tree.tokens.uncachedInput, 10);
+		assert.ok(stats > 0);
+	} finally { harness.dispose(); }
 });

@@ -1508,11 +1508,12 @@ test("F1 ledger effects coalesce a forced refresh of all three displayed scopes 
 	assert.deepEqual(calls.map((payload) => Array.from(payload.scopes)), [["session"], ["tree"], ["local"]]);
 	amount = 3;
 	renderer.render(api, refreshLedger(2));
+	await advance(150);
 	renderer.render(api, refreshLedger(3));
-	await advance(1999);
+	await advance(149);
 	assert.equal(calls.length, 3, "bursts remain debounced");
 	await advance(1);
-	assert.equal(calls.length, 6, "all split scopes refresh before the 60-second tick");
+	assert.equal(calls.length, 6, "all split scopes refresh after the bounded usage debounce");
 	assert.ok(calls.slice(3).every((payload) => payload.force === true), "changed data bypasses the Host TTL cache");
 	assert.equal(api.usageScopesSnapshot("refresh-root").sessionValue.session.cumulative.CNY, 3);
 	assert.equal(api.usageScopesSnapshot("refresh-root").treeValue.tree.cumulative.CNY, 3);

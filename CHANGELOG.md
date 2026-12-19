@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Reuse verified Session totals for faster usage refreshes and small live updates. Large profiles can still take time to calculate Tree and Local Today on first demand.
+
 ## [0.10.4] - 2026-12-19
 
 ### Fixed
