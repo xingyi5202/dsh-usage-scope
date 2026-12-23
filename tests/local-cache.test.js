@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import vm from "node:vm";
 import { holidaySpansForClient } from "../lib/billing-calendar/index.js";
-import { captureLoadedCode, createLocalCache } from "../lib/local-cache.js";
+import { captureLoadedCode, createLocalCache, supportsOptions } from "../lib/local-cache.js";
 import { createParallelReader } from "../lib/parallel-read.js";
 import { localDayStart, mergePricing } from "../lib/pricing.js";
 import * as sessionUsage from "../lib/session-usage.js";
@@ -213,7 +213,7 @@ test("Local cache reports whether it is in use and why not", async (t) => {
 		[paths, { code: false }, "restart"],
 		[paths, { code: { digest: async () => null } }, "restart"],
 		[paths, { packages: [] }, "host"],
-		[paths, { packages: PACKAGES.map((entry) => ({ ...entry, version: "0.3.0-rc.5" })) }, "host"],
+		[paths, { packages: PACKAGES.map((entry) => ({ ...entry, version: "0.3.0-rc.3" })) }, "host"],
 		[paths, { row: (r) => ({ ...r, revision: "opaque" }) }, "none"],
 		[paths, { row: (r) => ({ ...r, formatStatus: "historical" }) }, "none"]
 	]) {
@@ -338,14 +338,30 @@ test("Local cache retires every row when pricing, settings, runtime or projectio
 		assert.deepEqual((await runHost(space, options)).opens, ALL, JSON.stringify(options).slice(0, 80));
 		assert.deepEqual((await runHost(space, options)).opens, []);
 	}
-	// A release that was not checked neither reads nor replaces the saved rows.
+	// A release before the minimum neither reads nor replaces the saved rows.
 	const saved = await fs.readFile(await space.store(), "utf8");
+	const release = (version) => PACKAGES.map((entry) => ({ ...entry, version }));
 	for (const changed of PACKAGES) {
-		const packages = PACKAGES.map((entry) => entry === changed ? { ...entry, version: "0.3.0-rc.5" } : entry);
+		const packages = PACKAGES.map((entry) => entry === changed ? { ...entry, version: "0.3.0-rc.3" } : entry);
 		assert.deepEqual((await runHost(space, { projections: [], packages })).opens, ALL, changed.name);
 	}
 	assert.equal(await fs.readFile(await space.store(), "utf8"), saved);
 	assert.deepEqual((await runHost(space, { projections: [] })).opens, []);
+	// A later release starts its own rows and then uses them.
+	for (const version of ["0.3.0-rc.5", "0.4.0"]) {
+		const next = { projections: [], packages: release(version) };
+		assert.deepEqual((await runHost(space, next)).opens, ALL, version);
+		assert.deepEqual((await runHost(space, next)).opens, [], version);
+	}
+});
+
+test("the experimental options need DSH 0.3.0-rc.4 or later", () => {
+	for (const version of ["0.3.0-rc.4", "0.3.0-rc.5", "0.3.0-rc.10", "0.3.0", "0.3.0+build", "0.3.1-rc.1", "0.4.0-beta.1", "0.10.0", "1.0.0"]) {
+		assert.equal(supportsOptions(version), true, version);
+	}
+	for (const version of ["0.3.0-rc.3", "0.3.0-rc", "0.3.0-beta.9", "0.2.2-rc.5", "0.2.10", "0.3", "", "latest", null, undefined]) {
+		assert.equal(supportsOptions(version), false, String(version));
+	}
 });
 
 test("Local cache stays off when the runtime cannot be identified", async (t) => {

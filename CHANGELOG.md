@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-23
+
+### Changed
+
+- Require DSH 0.3.0-rc.4 or later for the two experimental Local Today options, instead of exactly 0.3.0-rc.4. Both were validated on 0.3.0-rc.4 and 0.3.0-rc.5; compatibility with later versions has not been verified. The minimum DSH version of the plugin is unchanged. [Compatibility scope](DEVELOPMENT.md#0111-host-compatibility)
+
 ## [0.11.0] - 2026-12-23
 
 ### Added

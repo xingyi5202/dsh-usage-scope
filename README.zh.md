@@ -6,7 +6,7 @@
 
 [English](README.md) | 中文
 
-> 本文件是与插件版本 `0.11.0` 对应的中文理解快照。发生冲突时，以英文版 `README.md` 为准；快照版本和同步状态见[本地化清单](docs/localization-manifest.json)。
+> 本文件是与插件版本 `0.11.1` 对应的中文理解快照。发生冲突时，以英文版 `README.md` 为准；快照版本和同步状态见[本地化清单](docs/localization-manifest.json)。
 
 这是一个运行于 DeepSeek Harness Desktop 应用、提供 DeepSeek 本地费用估算的 Cordis 插件。它保留 DSH 原生可展开会话统计，并增加 Session 与子智能体费用估算、DeepSeek 余额和当前计价时段。Host 根据 Session 用量事件和配置的模型价格计算估算值，不代表官方账单。余额通过 Host 侧 RPC 查询，API Key 不会进入 renderer 或 Session 日志。
 
@@ -45,7 +45,8 @@
 - 版本范围允许加载并不表示更高版本已通过运行时资格验证。历史 RC.1 的资格结论仍仅适用于原测试范围；只有引入必需的 Host 能力或证实存在不兼容时，才提高最低版本。
 - 插件 `0.10.3` 在 DSH Desktop `v0.2.2-rc.5` 上通过了三项检查，覆盖会话费用先行显示、子智能体费用仍在读取时切换会话，以及新会话的计费栏布局。后续启用检查确认，已接受的插件成功加载，三项用量请求均收到响应。rc.5 的全面运行时资格验证仍未完成。[验证范围](DEVELOPMENT.md#desktop-validation-scope)
 - `0.10.4` 支持 DSH `v0.3.0-rc.4` 和 `v0.2.2-rc.5` 的官方 API 密钥提供方标签。隔离的 rc.4 Host 和 Web 渲染器加载了插件，Host 成功响应了三种用量范围。Desktop 已打开会话的计费栏布局与切换、真实账户余额访问尚未验证。全面运行时资格验证仍未完成。[兼容范围](DEVELOPMENT.md#0104-host-compatibility)
-- `0.11.0` 已在 DSH `v0.3.0-rc.4` 上检查：隔离的 Host 加载了插件，并响应了三种用量范围。最低 DSH 版本不变。[本地今日的实验选项](#本地今日的实验选项)适用范围更窄：仅在 DSH `v0.3.0-rc.4` 上生效（在 Windows 上测试），在其他任何版本上都保持关闭。真实账户余额和全面运行时资格验证仍未完成。[兼容范围](DEVELOPMENT.md#0110-host-compatibility)
+- `0.11.0` 已在 DSH `v0.3.0-rc.4` 上检查：隔离的 Host 加载了插件，并响应了三种用量范围。最低 DSH 版本不变。真实账户余额和全面运行时资格验证仍未完成。[兼容范围](DEVELOPMENT.md#0110-host-compatibility)
+- `0.11.1` 以同样方式在官方 DSH Desktop `v0.3.0-rc.5` 上检查，包括其应用窗口。[本地今日的实验选项](#本地今日的实验选项)要求 DSH `v0.3.0-rc.4` 或更高版本。已在 Windows 上使用 `v0.3.0-rc.4` 和 `v0.3.0-rc.5` 验证；与更高版本的兼容性尚未验证。真实账户余额和全面运行时资格验证仍未完成。[兼容范围](DEVELOPMENT.md#0111-host-compatibility)
 - Desktop 使用独立的 `desktop` profile。安装后需在该 profile 启用费用配置。
 - 本地今日通过 DSH SessionQuery 读取当前 profile 的 Session 日志，不依赖 API Key 或账户登录认证。优先使用公开 `observeSession` 读取路径；不可用时回退到 `readSession`。Desktop renderer 提供本地 IANA 时区。
 - 插件使用 ESM JavaScript，依赖 `@deepseek-ai/schemastery` 和 `zod`。
@@ -164,7 +165,7 @@ Desktop 使用 `$DSH_HOME\profiles\desktop\cordis.patch.yml`。文件不存在�
 
 ### 本地今日的实验选项
 
-在大型 profile 中，DSH 启动后首次计算本地今日费用可能需要较长时间。以下两个互相独立的选项可以缩短这段时间。两者均为实验功能，默认关闭。它们只适用于 DSH `v0.3.0-rc.4`；在其他版本上保持关闭，本地今日照常读取。它们不会改变金额的计算方式；选项无法处理的日志仍由 DSH 读取。在前例的 `config` 下加入：
+在大型 profile 中，DSH 启动后首次计算本地今日费用可能需要较长时间。以下两个互相独立的选项可以缩短这段时间。两者均为实验功能，默认关闭。它们要求 DSH `v0.3.0-rc.4` 或更高版本，已在 `v0.3.0-rc.4` 和 `v0.3.0-rc.5` 上验证；在更低版本上不生效。它们不改变费用计算方式；选项无法处理的日志由 DSH 读取。关闭选项后恢复标准读取路径。在前例的 `config` 下加入：
 
 ~~~yaml
 localCache:

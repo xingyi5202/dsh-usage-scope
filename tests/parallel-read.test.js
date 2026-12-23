@@ -418,15 +418,25 @@ test("a log listed under another file name is read by the Host", async (t) => {
 	await host.stop();
 });
 
-test("unverified Hosts, small corpora and changed plugin code use no readers", async (t) => {
+const releaseOf = (space, version) => space.packages.map((entry) => entry.name === NAMES.cordis ? entry : { ...entry, version });
+
+for (const version of ["0.3.0-rc.4", "0.3.0-rc.5", "0.4.0"]) test(`readers start on DSH ${version}`, async (t) => {
+	const space = await seeded(t);
+	const expected = await plain(space);
+	const host = await startHost(space, { packages: releaseOf(space, version) });
+	assert.deepEqual(await host.local(), expected);
+	assert.deepEqual(await space.reads(), { host: [], reader: ALL });
+	await host.stop();
+});
+
+test("unsupported Hosts, small corpora and changed plugin code use no readers", async (t) => {
 	const space = await seeded(t);
 	const expected = await plain(space);
 	const code = captureLoadedCode(entry);
 	const swap = (key, change) => space.packages.map((entry) => entry.name === NAMES[key] ? { ...entry, ...change } : entry);
 	const foreign = (name) => ({ [name]: real }) => ({ [name]: new Proxy({}, { get: (_target, key) => typeof real[key] === "function" ? real[key].bind(real) : real[key] }) });
 	for (const [what, options] of Object.entries({
-		"another DSH version": { packages: swap("persistence", { version: "0.3.0-rc.5" }) },
-		"another cordis version": { packages: swap("cordis", { version: "4.3.0" }) },
+		...Object.fromEntries(["store", "data", "persistence"].map((key) => [`${key} before the minimum version`, { packages: swap(key, { version: "0.3.0-rc.3" }) }])),
 		"a profile's own copy": { packages: swap("data", { scope: "profile" }) },
 		"a missing package": { packages: space.packages.slice(1) },
 		"no package table": { packages: null },

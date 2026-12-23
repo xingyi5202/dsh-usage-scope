@@ -2,16 +2,16 @@
   "canonicalLanguage": "English",
   "canonicalEntryPoint": "README.md",
   "snapshotVersionSource": "package.json#version",
-  "snapshotVersion": "0.11.0",
+  "snapshotVersion": "0.11.1",
   "translations": [
     {
       "path": "README.zh.md",
       "canonicalPath": "README.md",
-      "snapshotVersion": "0.11.0",
+      "snapshotVersion": "0.11.1",
       "type": "release-scoped comprehension snapshot",
       "synchronizedOn": "2026-12-23",
-      "canonicalSha256": "33598e3341e6ab3fc98d01e2ba8f223365968b386525ceca3972d2fec552fd70",
-      "snapshotSha256": "2bbfca188e579e524e2224198d868e82656ff110df943baf5275273cafdfcbad"
+      "canonicalSha256": "8b53b6a2b42df3bfd570441ec2a399c8de5e8210d6e8d87125606b8eb4b0d553",
+      "snapshotSha256": "7fabf4b9e1b71df0759c6787e96515172c83cc4fdb91844bbd4f9270bb35a6ed"
     }
   ],
   "synchronizationRules": [
