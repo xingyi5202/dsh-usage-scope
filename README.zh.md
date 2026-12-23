@@ -6,7 +6,7 @@
 
 [English](README.md) | 中文
 
-> 本文件是与插件版本 `0.10.4` 对应的中文理解快照。发生冲突时，以英文版 `README.md` 为准；快照版本和同步状态见[本地化清单](docs/localization-manifest.json)。
+> 本文件是与插件版本 `0.11.0` 对应的中文理解快照。发生冲突时，以英文版 `README.md` 为准；快照版本和同步状态见[本地化清单](docs/localization-manifest.json)。
 
 这是一个运行于 DeepSeek Harness Desktop 应用、提供 DeepSeek 本地费用估算的 Cordis 插件。它保留 DSH 原生可展开会话统计，并增加 Session 与子智能体费用估算、DeepSeek 余额和当前计价时段。Host 根据 Session 用量事件和配置的模型价格计算估算值，不代表官方账单。余额通过 Host 侧 RPC 查询，API Key 不会进入 renderer 或 Session 日志。
 
@@ -20,6 +20,7 @@
 - 通过 DSH 权威子代理成员关系显示仅包含后代的子智能体费用，不根据 parent/header 推断。
 - 显示累计费用、当前客户端本地日期费用、独立的本地今日 profile 汇总，以及所选 provider 的 CNY/USD 余额。
 - 刷新时复用已验证的 Session 汇总，并在支持时合并读取用量和子代理目录。大型 profile 首次计算本地今日费用仍可能需要较长时间。
+- 为大型 profile 提供两个实验选项，默认均关闭：本地今日的重启缓存，以及使用额外进程的并行读取。[设置方法](#本地今日的实验选项)
 - 根据每条事件发生时的历史模型价格、缓存桶、输出 token 及北京时间计价时段重放费用。
 - 显示当前北京时间日期类型和计价时段：工作日高峰/空闲、周末空闲或带名称的法定节假日。界面会显示本地化节日名称。
 - 周六、周日（包括调休上班日）和已编入日历的中国法定节假日始终使用谷价。可为内置模型或其他模型配置完整价格。
@@ -44,6 +45,7 @@
 - 版本范围允许加载并不表示更高版本已通过运行时资格验证。历史 RC.1 的资格结论仍仅适用于原测试范围；只有引入必需的 Host 能力或证实存在不兼容时，才提高最低版本。
 - 插件 `0.10.3` 在 DSH Desktop `v0.2.2-rc.5` 上通过了三项检查，覆盖会话费用先行显示、子智能体费用仍在读取时切换会话，以及新会话的计费栏布局。后续启用检查确认，已接受的插件成功加载，三项用量请求均收到响应。rc.5 的全面运行时资格验证仍未完成。[验证范围](DEVELOPMENT.md#desktop-validation-scope)
 - `0.10.4` 支持 DSH `v0.3.0-rc.4` 和 `v0.2.2-rc.5` 的官方 API 密钥提供方标签。隔离的 rc.4 Host 和 Web 渲染器加载了插件，Host 成功响应了三种用量范围。Desktop 已打开会话的计费栏布局与切换、真实账户余额访问尚未验证。全面运行时资格验证仍未完成。[兼容范围](DEVELOPMENT.md#0104-host-compatibility)
+- `0.11.0` 已在 DSH `v0.3.0-rc.4` 上检查：隔离的 Host 加载了插件，并响应了三种用量范围。最低 DSH 版本不变。[本地今日的实验选项](#本地今日的实验选项)适用范围更窄：仅在 DSH `v0.3.0-rc.4` 上生效（在 Windows 上测试），在其他任何版本上都保持关闭。真实账户余额和全面运行时资格验证仍未完成。[兼容范围](DEVELOPMENT.md#0110-host-compatibility)
 - Desktop 使用独立的 `desktop` profile。安装后需在该 profile 启用费用配置。
 - 本地今日通过 DSH SessionQuery 读取当前 profile 的 Session 日志，不依赖 API Key 或账户登录认证。优先使用公开 `observeSession` 读取路径；不可用时回退到 `readSession`。Desktop renderer 提供本地 IANA 时区。
 - 插件使用 ESM JavaScript，依赖 `@deepseek-ai/schemastery` 和 `zod`。
@@ -53,6 +55,9 @@ lib/index.js             Host 插件、费用 projection、provider/树聚合和
 lib/client.js            响应式 Usage & Billing UI、账务详情、本地化和余额轮询
 lib/usage.js             Session 与子智能体账务共用的 provider usage fold
 lib/pricing.js           价格表、价格覆盖、费用计算、北京时间计价时段
+lib/session-usage.js     单个 Session 的费用与 token 汇总
+lib/local-cache.js       本地今日的重启缓存（实验功能）
+lib/parallel-read.js     并行读取（实验功能）；读取进程为 lib/session-worker.js
 cordis.patch.yml         Cordis bundle 注册入口
 ~~~
 
@@ -78,7 +83,7 @@ DSH 原生统计保持不变。插件在 composer 下方、原生统计 pills �
 
 详情弹窗为每个 scope 增加缓存命中和逐行 token：输入、缓存读取、缓存写入、输出、推理。Ready scope 不重复显示正常状态；partial、unknown、unavailable 仍可见。子智能体状态只根据后代用量判断，不受当前 Session 计价状态影响。`Partial` 表示成员关系不完整，可与费用未知同时出现；已经观察到但无法定价的用量不会显示为零金额。仅在成员关系完整且确认没有子智能体时，compact 显示 `未使用`，详情只显示简洁说明。多智能体树合计只作为轻量解释行，不是主要组成项。
 
-在 rc.5 中，空白新会话最初只显示居中的输入框，没有计费栏。进入对话后，即使原生统计尚未出现，计费栏也会随输入卡片的宽度和最大宽度显示。移除计费栏后，原生 dock 恢复自身的宽度分配。
+在 DSH `v0.2.2-rc.5` 中，空白新会话最初只显示居中的输入框，没有计费栏。进入对话后，即使原生统计尚未出现，计费栏也会随输入卡片的宽度和最大宽度显示。移除计费栏后，原生 dock 恢复自身的宽度分配。
 
 金额显示两位小数并直接截断，不四舍五入；token 数以分组整数显示，不使用 K/M/G 缩写。峰谷计价仍按北京时间。每个启用币种只显示一次；计价未知不会隐藏或改变余额。页脚不使用金额省略号或水平滚动。
 
@@ -144,6 +149,8 @@ Desktop 使用 `$DSH_HOME\profiles\desktop\cordis.patch.yml`。文件不存在�
 | `usdEnabled` | `false` | 显示 USD 片段 |
 | `balance.enabled` | `false` | 在启用币种片段中追加余额 |
 | `peakHours` | `[9,10,11,14,15,16,17]` | 北京时间工作日高峰钟点 |
+| `localCache.enabled` | `false` | 本地今日的重启缓存（实验功能） |
+| `readWorkers` | `1` | 并行读取（实验功能）：额外进程数上限（2 至 16）；1 表示不启动额外进程 |
 
 只有 `enableCost=true` 且至少启用一种币时才显示页脚。compact 页脚显示第一个配置的 CNY/USD 币种；详情弹窗显示全部启用币种。余额是独立的 compact scope，不使用累计/今日语义。
 
@@ -154,6 +161,23 @@ Desktop 使用 `$DSH_HOME\profiles\desktop\cordis.patch.yml`。文件不存在�
 ### `peakHours`
 
 填写北京时间工作日的高峰钟点，范围为 0–23。例如，北京时间 09:00–12:00 和 14:00–18:00 为高峰时填写 `[9,10,11,14,15,16,17]`。计算使用固定 UTC+8，不受 Host 时区和夏令时影响。周六、周日（包括调休上班日）及已编入日历的中国法定节假日全天按谷价。当前日历包含 2026 和 2027 年假期；未内置年份仍按周末规则及 `peakHours` 判断工作日，不推测假期。空数组表示全天谷价。
+
+### 本地今日的实验选项
+
+在大型 profile 中，DSH 启动后首次计算本地今日费用可能需要较长时间。以下两个互相独立的选项可以缩短这段时间。两者均为实验功能，默认关闭。它们只适用于 DSH `v0.3.0-rc.4`；在其他版本上保持关闭，本地今日照常读取。它们不会改变金额的计算方式；选项无法处理的日志仍由 DSH 读取。在前例的 `config` 下加入：
+
+~~~yaml
+localCache:
+  enabled: true
+  sourceRoot: 'C:\path\to\DSH_HOME\sessions'
+  cacheDir: 'D:\path\to\an\existing\folder'
+readWorkers: 2
+~~~
+
+- **`localCache`** 保存未变化日志的每日汇总，重启后不必再通过 DSH 读取这些日志。首次计算不会变快。`sourceRoot` 是 `$DSH_HOME` 中的 `sessions` 目录。`cacheDir` 是您为此新建的目录。两者都必须是已存在目录的绝对路径，不能是链接，也不能互相包含。缓存文件保存金额、token 数、校验值、日志大小、用量时间、日期和时区，不含对话内容、Session ID 或路径。
+- **`readWorkers`** 设置读取大量日志时最多使用的额外进程数。它只在 DSH Desktop 中、且日志总量至少为 64 MiB 时生效。计算期间，每个进程可能需要约 0.5 GB 内存。处理器或可用内存不足时，会减少进程数或不启动进程。建议从 2 开始。进程过多可能不再加快计算，反而推迟其他金额的显示。
+
+修改这些选项或更新插件后，请重启 Desktop。之后，用量详情弹窗会显示每个选项是否生效，或需要检查什么。要关闭某个选项，请从文件中删除它；随后可以删除 `cacheDir` 中的内容。参见[技术限制](DEVELOPMENT.md#experimental-local-today-restart-cache)。
 
 ### 价格与模型
 

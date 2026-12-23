@@ -6,15 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-23
+
 ### Added
 
-- Add an experimental restart cache for Local Today, off by default. With `localCache`, an unchanged Session log does not have to be read through DSH again after a restart.
+- Add an experimental restart cache for Local Today, off by default. With `localCache`, an unchanged Session log does not have to be read through DSH again after a restart. [Setup](README.md#experimental-local-today-options)
 - Add experimental parallel reads for a large first Local Today calculation, off by default. `readWorkers` sets the largest number of extra processes, from 2 to 16. The default 1 starts none. Fewer processes start when processors or free memory are short.
 - Show in the usage detail popup whether these two options are in effect or why not, with the configured, started and useful number of processes.
 
 ### Changed
 
-- Reuse verified Session totals and share validated reads with subagent discovery to speed up Tree and Local Today. Large profiles can still take time on first demand.
+- Reuse verified Session totals for usage refreshes and small live updates, and share validated reads with subagent discovery, to speed up Subagents and Local Today. Read Session and Subagents logs before Local Today. Large profiles can still take time on first demand.
+- Limit the two experimental options to DSH 0.3.0-rc.4, on which they were checked. Other DSH versions read Local Today as usual, and the minimum DSH version is unchanged. [Compatibility scope](DEVELOPMENT.md#0110-host-compatibility)
 
 ### Fixed
 

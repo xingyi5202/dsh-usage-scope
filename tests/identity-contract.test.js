@@ -10,9 +10,9 @@ const [packageJson, host, client, bundle] = await Promise.all([
 	read("../cordis.patch.yml")
 ]);
 
-test("package, Host, client, and bundle use the 0.10.4 identity", () => {
+test("package, Host, client, and bundle use the 0.11.0 identity", () => {
 	assert.equal(packageJson.name, "dsh-usage-scope");
-	assert.equal(packageJson.version, "0.10.4");
+	assert.equal(packageJson.version, "0.11.0");
 	assert.match(host, /export const name = "usage-scope"/);
 	assert.match(client, /id: "dsh-usage-scope"/);
 	assert.match(client, /const NS = "usage-scope"/);
@@ -35,7 +35,7 @@ test("all three Host and client RPC pairs use the same new namespace", () => {
 });
 
 test("public configuration and billing projection identities remain stable", () => {
-	for (const key of ["enableCost", "cnyEnabled", "usdEnabled", "peakHours", "overridePricing", "balance"]) {
+	for (const key of ["enableCost", "cnyEnabled", "usdEnabled", "peakHours", "overridePricing", "balance", "localCache", "readWorkers"]) {
 		assert.ok(host.includes(key), `configuration field ${key}`);
 	}
 	assert.match(host, /key: "billingLedger"/);

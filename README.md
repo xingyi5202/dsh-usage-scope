@@ -18,6 +18,7 @@ The project and installable DSH package are named `dsh-usage-scope`. Its Host an
 - Shows descendant-only Subagents accounting from authoritative DSH subagent membership; no parent/header inference.
 - Shows cumulative and current client-local-day cost, an independent Local Today profile total, and the selected provider's balance in CNY and USD.
 - Reuses verified Session totals and reads related usage and subagent catalogs together where supported. The first Local Today calculation can still take time on a large profile.
+- Offers two experimental options for large profiles, both off by default: a restart cache for Local Today and parallel reads with extra processes. [Setup](#experimental-local-today-options)
 - Replays each event using its historical model price, cache buckets, output tokens, and Beijing-time pricing period.
 - Shows the current Beijing date type and pricing period: weekday peak/off-peak, weekend off-peak, or a named statutory holiday. The interface displays localized holiday names.
 - Saturday, Sunday (including makeup workdays), and bundled Chinese statutory holidays always use off-peak prices. Complete custom prices can be supplied for built-in or additional models.
@@ -42,6 +43,7 @@ The project and installable DSH package are named `dsh-usage-scope`. Its Host an
 - Versions admitted by the minimum range may load, but later DSH versions are not automatically runtime-qualified. Historical RC.1 qualification remains limited to its original tested scope; raise the minimum only when a required Host capability or a demonstrated incompatibility warrants it.
 - On DSH Desktop `v0.2.2-rc.5`, plugin `0.10.3` passed three checks covering early Session cost display, switching Sessions while Subagents was loading, and new-Session footer layout. A subsequent check confirmed that the accepted plugin loaded and answered all three usage requests. Broader rc.5 runtime qualification remains open. [Validation scope](DEVELOPMENT.md#desktop-validation-scope)
 - Version `0.10.4` supports the official API-key provider labels in DSH `v0.3.0-rc.4` and `v0.2.2-rc.5`. An isolated rc.4 Host and web renderer loaded the plugin and the Host answered the three usage scopes. Open-session Desktop footer layout and switching remain unverified, as does real-account balance access. Broader runtime qualification remains open. [Compatibility scope](DEVELOPMENT.md#0104-host-compatibility)
+- Version `0.11.0` was checked on DSH `v0.3.0-rc.4`: isolated Hosts loaded the plugin and answered the three usage scopes. The minimum DSH version is unchanged. The [experimental Local Today options](#experimental-local-today-options) have narrower requirements: they take effect only on DSH `v0.3.0-rc.4`, tested on Windows, and stay off on every other version. Real-account balance and broader runtime qualification remain open. [Compatibility scope](DEVELOPMENT.md#0110-host-compatibility)
 - Desktop uses the separate `desktop` profile. Enable cost settings in that profile after installation.
 - Local Today reads the active profile's Session logs through DSH SessionQuery, independent of API-key or account-login authentication. It uses the public `observeSession` read path when available and falls back to `readSession`; the Desktop renderer supplies the local IANA time zone.
 - The plugin is ESM JavaScript and depends on `@deepseek-ai/schemastery` and `zod`.
@@ -51,6 +53,9 @@ lib/index.js             Host plugin, billing projection, provider/tree aggregat
 lib/client.js            Responsive Usage & Billing UI, accounting detail, localization, and balance polling
 lib/usage.js             Shared provider-usage fold for Session and Subagents accounting
 lib/pricing.js           Price tables, overrides, cost calculation, Beijing-time periods
+lib/session-usage.js     Cost and token fold of one Session
+lib/local-cache.js       Experimental restart cache for Local Today
+lib/parallel-read.js     Experimental parallel reads; lib/session-worker.js is the reader process
 cordis.patch.yml         Cordis bundle registration
 ~~~
 
@@ -76,7 +81,7 @@ Session, Subagents and Local Today each display their result as soon as it is re
 
 The detail popup adds per-scope cache hit and sequential token rows for input, cache read, cache write, output, and reasoning. Ready scopes do not show a redundant status badge; partial, unknown, and unavailable states remain visible. Subagents status follows descendant usage independently of the Session's pricing. `Partial` marks incomplete membership and can appear together with `Cost unknown`; observed unpriced usage never becomes a zero amount. When complete membership confirms there are no Subagents, the compact scope shows `Not used` and the detail shows only a concise explanation. Multi-Agent tree total remains a lightweight explanatory line, not a primary component.
 
-On rc.5, a blank new Session starts with a centered input and no billing footer. Once the conversation footer appears, it follows the input card's width and width limit even before native statistics are available. Removing it restores the native dock's sizing.
+On DSH `v0.2.2-rc.5`, a blank new Session starts with a centered input and no billing footer. Once the conversation footer appears, it follows the input card's width and width limit even before native statistics are available. Removing it restores the native dock's sizing.
 
 Amounts are truncated to two decimal places and are never rounded; token counts are displayed as grouped integers, not K/M/G abbreviations. Peak/off-peak pricing remains based on Beijing time. Each enabled currency appears once; unknown pricing does not hide or change the balance. The footer does not use monetary ellipsis or horizontal scrolling.
 
@@ -143,6 +148,8 @@ After editing the Desktop profile, restart Desktop. Installation alone does not 
 | `usdEnabled` | `false` | Show the USD segment |
 | `balance.enabled` | `false` | Add balance to each enabled currency segment |
 | `peakHours` | `[9,10,11,14,15,16,17]` | Beijing weekday peak hours |
+| `localCache.enabled` | `false` | Experimental restart cache for Local Today |
+| `readWorkers` | `1` | Experimental parallel reads: largest number of extra processes (2 to 16); 1 starts none |
 
 The footer appears only when `enableCost=true` and at least one currency is enabled. The compact footer shows the first configured CNY/USD currency; the detail popup shows all enabled currencies. Balance remains a separate compact scope and does not inherit cumulative/today semantics.
 
@@ -153,6 +160,23 @@ Displayed usage refreshes after relevant usage changes, Session removal, or a da
 ### `peakHours`
 
 List the Beijing weekday peak hours as integers from 0 to 23. For example, use `[9,10,11,14,15,16,17]` for 09:00–12:00 and 14:00–18:00 Beijing time. Calculation uses a fixed UTC+8 offset, independent of the Host time zone and daylight-saving time. Saturdays, Sundays (including makeup workdays), and bundled Chinese statutory holidays use off-peak prices all day. The calendar currently includes 2026 and 2027 holidays. Unsupported years use weekend rules and `peakHours` for weekdays; holidays are not inferred. An empty list means off-peak all day.
+
+### Experimental Local Today options
+
+On a large profile, the first Local Today calculation after a DSH start can take a long time. Two independent options can shorten it. Both are experimental and off by default. They work only with DSH `v0.3.0-rc.4`; on any other version they stay off and Local Today is read as usual. They never change how an amount is calculated, and DSH still reads every log that an option cannot handle. Add them under the `config` key shown above:
+
+~~~yaml
+localCache:
+  enabled: true
+  sourceRoot: 'C:\path\to\DSH_HOME\sessions'
+  cacheDir: 'D:\path\to\an\existing\folder'
+readWorkers: 2
+~~~
+
+- **`localCache`** keeps the daily totals of logs that have not changed, so that a restart does not have to read them through DSH again. The first calculation is not faster. `sourceRoot` is the `sessions` directory in `$DSH_HOME`. `cacheDir` is a directory that you create for this purpose. Both must be absolute paths to existing directories, not links, and neither may contain the other. The cache file holds amounts, token counts, checksums, log sizes, usage times, the date and the time zone, but no conversation text, Session IDs or paths.
+- **`readWorkers`** reads large logs with up to this many extra processes. It takes effect only in DSH Desktop and for at least 64 MiB of logs. Each process can need about 0.5 GB of memory while the calculation runs. Fewer processes, or none, start when processors or free memory are short. Start with 2. Many processes can bring nothing more and delay the other amounts.
+
+Restart Desktop after you change these options or update the plugin. The usage detail popup then shows whether each option is in effect, or what to check. To turn an option off, remove it from the file; you can then delete the contents of `cacheDir`. See [technical limits](DEVELOPMENT.md#experimental-local-today-restart-cache).
 
 ### Prices and models
 
