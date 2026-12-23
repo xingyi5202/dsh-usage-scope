@@ -718,7 +718,7 @@ test("a stopped reader answers what is pending and starts nothing more", async (
 	await host.stop();
 });
 
-test("a log that changes or becomes live during the pass is not published", async (t) => {
+test("the old value of a log that changes or becomes live during the pass is not published", async (t) => {
 	const space = await seeded(t);
 	for (const id of ALL) await space.put(id, [header(), usage(300, 12)], { reader: "slow" });
 	for (const change of [
@@ -729,9 +729,17 @@ test("a log that changes or becomes live during the pass is not published", asyn
 		const pending = host.local();
 		while (!processes.size) await new Promise((resolve) => setTimeout(resolve, 5));
 		await change(host);
-		assert.equal((await pending).status, "unavailable");
+		const value = await pending;
+		const { host: here, reader } = await space.reads();
 		await host.stop();
-		await space.reads();
+		if (host.services.sessions.live.has("e")) {
+			assert.equal(value.status, "unavailable", "this live Session cannot be read");
+			continue;
+		}
+		assert.deepEqual(value, await plain(space));
+		assert.equal(value.tokens.uncachedInput, 6 * 300 + 999);
+		const again = [...here, ...reader].filter((id, index, all) => all.indexOf(id) !== index);
+		assert.deepEqual(again.filter((id) => id !== "e"), [], "unchanged logs are not handed out again");
 	}
 });
 

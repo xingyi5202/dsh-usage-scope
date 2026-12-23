@@ -510,25 +510,26 @@ test("Local cache gives live ownership precedence and never saves a live value f
 	assert.deepEqual((await runHost(space)).opens, []);
 });
 
-test("Local cache publishes nothing and saves no superseded row when a source changes before validation", async (t) => {
+test("Local cache reads a source again and saves no superseded row when it changes before validation", async (t) => {
 	const space = await seeded(t);
 	const host = await startHost(space);
 	let lists = 0;
 	host.onList = async () => { if (++lists === 2) await space.put("a", [header(), usage(1000, 100)]); };
-	assert.equal((await host.local()).status, "unavailable");
+	assert.equal((await host.local()).tokens.uncachedInput, 1200, "only the current value is published");
+	const opens = Object.groupBy(host.opens, (id) => id);
+	assert.deepEqual(Object.keys(opens).filter((id) => opens[id].length > 1), ["a"], "unchanged logs are not read again");
 	await host.stop();
-	assert.equal((await space.rows()).length, 3, "the replaced log is not saved with its old value");
 	const next = await runHost(space);
 	assert.equal(next.value.tokens.uncachedInput, 1200);
-	assert.deepEqual(next.opens, ["a"], "unaffected logs stay reusable");
+	assert.deepEqual(next.opens, [], "the replaced log is saved with its current value");
 
 	// The same change after a summary was matched on restart.
 	const restarted = await startHost(space);
 	lists = 0;
 	restarted.onList = async () => { if (++lists === 2) await space.put("b", [header(), usage(9000, 900)]); };
-	assert.equal((await restarted.local()).status, "unavailable");
+	assert.equal((await restarted.local()).tokens.uncachedInput, 10_000);
+	assert.deepEqual(restarted.opens, ["b"], "matched logs stay matched in the second pass");
 	restarted.onList = null;
-	assert.equal((await restarted.local()).tokens.uncachedInput, 10_000, "the next refresh recovers");
 	await restarted.stop();
 	const final = await runHost(space);
 	assert.equal(final.value.tokens.uncachedInput, 10_000);
@@ -555,17 +556,17 @@ test("Local cache lets repeated interrupted calculations converge", async (t) =>
 	assert.equal(opens.length, 4);
 });
 
-test("Local cache withholds a deleted member and recovers on the next read", async (t) => {
+test("Local cache does not count a member deleted before validation", async (t) => {
 	const space = await seeded(t);
 	await runHost(space);
 	const host = await startHost(space);
 	let lists = 0;
 	host.onList = async () => { if (++lists === 2) await fs.rm(path.join(space.root, "b"), { recursive: true }); };
-	assert.equal((await host.local()).status, "unavailable");
-	host.onList = null;
-	const recovered = await host.local();
-	assert.equal(recovered.tokens.uncachedInput, 100);
-	assert.equal(recovered.sessionCount, 1);
+	for (const value of [await host.local(), await host.local()]) {
+		assert.equal(value.tokens.uncachedInput, 100, "the deleted member is not counted");
+		assert.equal(value.sessionCount, 1);
+		host.onList = null;
+	}
 	await host.stop();
 	assert.equal((await space.rows()).length, 3);
 });

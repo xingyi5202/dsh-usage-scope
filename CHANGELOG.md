@@ -16,6 +16,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Reuse verified Session totals and share validated reads with subagent discovery to speed up Tree and Local Today. Large profiles can still take time on first demand.
 
+### Fixed
+
+- Show Session and Subagents usage soon after DSH Desktop restarts with an open Session, instead of “Unavailable” for about a minute.
+
 ## [0.10.4] - 2026-12-19
 
 ### Fixed
