@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Add an experimental restart cache for Local Today, off by default. With `localCache`, an unchanged Session log does not have to be read through DSH again after a restart.
+- Add experimental parallel reads for a large first Local Today calculation, off by default. `readWorkers` sets the largest number of extra processes, from 2 to 16. The default 1 starts none. Fewer processes start when processors or free memory are short.
+- Show in the usage detail popup whether these two options are in effect or why not, with the configured, started and useful number of processes.
+
 ### Changed
 
 - Reuse verified Session totals and share validated reads with subagent discovery to speed up Tree and Local Today. Large profiles can still take time on first demand.

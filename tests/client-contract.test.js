@@ -1647,6 +1647,26 @@ test("PERF01 Session publishes while Tree and Local are pending, then each publi
 	assert.equal(timers.size, 0);
 });
 
+test("the detail popup shows the state of configured experimental options", () => {
+	const shown = (acceleration) => {
+		const payload = f23ScopePayload();
+		payload.local = { ...payload.local, acceleration };
+		const text = renderedNodeText(renderUsageScopeSurfaces(payload, ["CNY", "USD"]).detail);
+		return text.includes("usageScope.acceleration.title") ? text : null;
+	};
+	assert.equal(shown(undefined), null, "nothing is shown without a configured option");
+	assert.equal(shown({ restartCache: "C:/private", parallelReads: "toString" }), null, "only known states are shown");
+	assert.match(shown({ restartCache: "on" }), /acceleration\.cache\.on/);
+	assert.doesNotMatch(shown({ restartCache: "on" }), /acceleration\.reads/);
+	assert.match(shown({ restartCache: "profile", parallelReads: "used", configured: 8, effective: 7, actual: 3 }), /cache\.profile · usageScope\.acceleration\.reads\.used \{"configured":8,"effective":7,"actual":3\}/);
+	const states = source.match(/const ACCELERATION_STATES = \{([\s\S]*?)\n\t\t\};/)[1];
+	for (const [, option, list] of states.matchAll(/(cache|reads): \[([^\]]+)\]/g)) {
+		for (const state of JSON.parse(`[${list}]`)) {
+			assert.equal(source.split(`"usageScope.acceleration.${option}.${state}": `).length, 3, `${option}.${state} has a Chinese and an English text`);
+		}
+	}
+});
+
 test("PERF01 compact and detail surfaces show ready Session beside loading Tree", () => {
 	const surfaces = renderUsageScopeSurfaces(f23ScopePayload(), ["CNY", "USD"], { treeValue: null, localValue: null });
 	const session = findRenderedNode(surfaces.compact, (node) => node.props?.["data-scope"] === "session");

@@ -28,6 +28,45 @@ The rc.4 PERF01 comparison used isolated copies of the retained 398-log corpus a
 
 Multi-stored aggregates require a fresh authoritative DSH metadata listing after discovery. If that listing is unavailable or cannot cover the contributing stored revisions, the aggregate is unavailable. A single stored contribution can use its own revision check. Live ownership and sequence are checked again after awaited work. The listing is the observable source cut; later external writes are outside that observation. Cold Tree and Local Today still require source reads and may exceed one second.
 
+## Experimental Local Today restart cache
+
+`localCache` is off by default and is not described in the README. It lets a new Host process reuse the Local Today contribution of a Session log whose bytes have not changed. The Local part of combined requests and the retained daily route use it too. Session and Tree never do.
+
+~~~yaml
+localCache:
+  enabled: true
+  sourceRoot: <absolute Session log directory>
+  cacheDir: <existing absolute directory outside sourceRoot>
+~~~
+
+Both paths are required, must be absolute, must exist and must not overlap. A path that is itself a link or junction is refused. The usage detail popup shows whether the cache is on or what keeps it off, also when `sourceRoot` is not the Session log directory of the running profile. A value of the wrong type is a configuration error for the whole plugin. DUS never creates either directory and has no automatic location. This setting has been exercised only with synthetic logs and an isolated corpus.
+
+- **Source binding:** DSH defines `revision` only within one persistence instance and `location` only as diagnostic metadata, so neither is compared across processes. The rc.4 JSONL provider builds its revision from the file's device, inode, size, modification time and change time. [The cache module](<lib/local-cache.js>) opens the listed path and requires the open file to have exactly that identity before and after hashing. This shows, again in every process, which file the listing row describes. Only then does an equal SHA-256 content digest select a saved row. A provider with another revision form, a historical or SQLite record, a link, an extra hard link or a path outside `sourceRoot` uses the ordinary DSH read. A live Session is always read live.
+- **Bytes only:** DUS streams log bytes into the digest and does not parse or keep them. DSH still validates and interprets every log without a matching row. The existing fresh-listing and live-sequence checks still decide whether a Local total can be published.
+- **Stored data:** One checksummed JSON file per `sourceRoot`, at most 4,096 rows and 4 MiB. A row holds a hashed key, the content digest and size, the date and time zone, the daily cost and token totals, validity flags and the earliest/latest usage time. It holds no Session ID, path, model, provider, prompt or lifetime total.
+- **Invalidation:** The file is ignored after a change to any JavaScript file under `lib`, Node/ICU/time-zone data, any DSH package name, version or scope, the registered message projections, currencies, peak hours or price overrides. The plugin entry records the identity of those files while it is evaluated. If they differ from the first record in the same process, were replaced before the first calculation, or changed after the process started, the cache stays off until DSH restarts, because the running code may not be what is on disk. Once taken, the digest is kept: it describes the running code. DSH does not list this plugin in its package table, so the plugin version alone would not detect an update. A row saved for another day or time zone is used only when its usage time range cannot touch the requested day.
+- **Saving:** Rows are written in the background after the calculation ends, through a private temporary file and an atomic rename. Each row is proved against its own file, so an interrupted scan keeps the logs it finished. There is no lock: Hosts sharing a root can replace each other's rows, which costs later reads and never changes a value. Damaged, oversized or unwritable storage means ordinary DSH reads. So does storage that does not answer within 2 seconds, or logs not matched within 15 seconds in total. That wait happens at most once each time the plugin starts, which includes a configuration change: later calculations match only logs that background saving has already hashed. Saving skips a log that takes longer than 15 seconds until its revision changes or the plugin starts again. A store write that never answers has no time limit; it delays no request, but nothing more is saved until the plugin starts again. After teardown no new rename starts.
+- **Limits:** Like DSH's own revision, the file identity cannot show a rewrite of equal length within one file-system clock tick; DSH only appends to these logs. Plugin files replaced by a rename or a timestamp-preserving copy in the moment between their first loading and evaluation are not detected. The first calculation is not faster, and it adds a background hash of the corpus. Every restart still hashes all matching logs. A DSH package edited in place without a version change is not detected. The checksum detects damage, not deliberate edits by the same user. Only Windows/NTFS and rc.4 have been checked. If `dsh-session`, `dsh-session-data-persisted` or `dsh-session-persistence-jsonl` has another version than 0.3.0-rc.4, the cache stays off and leaves its file alone.
+
+## Experimental parallel reads
+
+DSH decodes and validates a stored log on the thread that opens it. Without folds in memory, a Local Today over many logs is therefore limited by one core, and more concurrent reads on the Host thread do not help. The option `readWorkers` lets a large calculation use 2 to 16 extra processes. The default 1 means that the Host reads alone, because a single extra process would only move the work; 0 means the same:
+
+~~~yaml
+readWorkers: 2
+~~~
+
+- **What a reader does:** [The reader process](<lib/session-worker.js>) runs the Host's own executable as Node. It mounts the Host's own cordis, session store, session data and JSONL persistence packages over the same root and opens each log with the public `sessionData.open(id, { mode: "read" })`. DSH still locates, decodes and validates every log. The reader runs the same [fold](<lib/session-usage.js>) as the Host with a price table merged from the same settings, and returns only its result, the header fields to compare and the names of the files it loaded. Its environment holds none of the Host's variables except the standard ones that Windows programs always get, such as `PATH`, `TEMP` and `USERPROFILE`. It takes no lease and writes nothing.
+- **Why processes:** V8 may abort the whole process when one worker thread needs more memory than its limit. A stored log of a few kilobytes can decode to more than a gigabyte, so its size does not protect the Host. An aborted reader process leaves the Host running.
+- **What the Host keeps:** The listing, live Sessions, header comparison and the decision to publish. A total is published only if a fresh listing after all reads equals the one before them, as for the Host's own reads. Revisions are not compared between processes. Session and Tree never wait for a reader.
+- **When readers are used:** Only for at least two current-format JSONL logs of together at least 64 MiB under one root that are neither in memory nor in the restart cache. [The Host side](<lib/parallel-read.js>) requires the exact package versions that were checked (DSH 0.3.0-rc.4), installed with DSH rather than by a profile. The live services must be direct instances of the classes in those package files, without replaced methods.
+- **Same code:** DSH has to run from its application archive (`app.asar`), as installed with DSH Desktop. The Host records the identity of that file once, when the plugin is first applied in its process. A reader's answer counts only if the archive still has that identity and the reader loaded nothing from outside it, apart from DUS. File times alone would not suffice, because Windows can keep them when a file is copied or a directory is renamed. DUS files must be the ones that the Host loaded and older than the Host process, so after an installation or update readers start only once DSH was restarted. The same holds after `readWorkers` was changed from 0 or 1 to a higher number, and after the first recording failed.
+- **Fallback:** The Host reads a log itself if a reader fails on it, returns another header or path, runs out of memory, or finds an event type that a registered message projection interprets. A corrupt log is thus always judged by the Host.
+- **No idle waiting:** The Host leaves the logs to the readers only while they make progress. Once a reader holds one log for 2 seconds, ends early, or the calculation is 10 seconds old, the Host also reads every log that has no answer yet, as it does without readers. The answer that arrives first counts. Readers then continue from the other end of the list. A reader that holds one log for 15 seconds is ended. While the Host reads large logs itself, its other requests are slowed as without readers.
+- **Number:** `readWorkers` is an upper limit, and 16 is the highest value that the configuration accepts. Each calculation starts at most one process fewer than the computer has logical processors, and only as many as fit into the free memory at 512 MiB each after 1 GiB is left aside. If fewer than two remain, the Host reads alone. The usage detail popup shows three numbers for the last calculation with readers: the configured limit, the processes that were started, and those that returned a result that the Host accepted. If none did, it shows why.
+- **Lifetime:** Only one calculation at a time uses readers; others read on the Host. Readers start with their calculation and end with it, on cancellation, when the plugin stops, or when the Host process is gone.
+- **Limits:** Each reader adds memory while it runs, and total CPU use is higher. Logs that no reader can finish make the calculation slower than without readers, because the Host starts them up to 2 seconds later and shares the processor with the readers: 46 instead of 40 seconds in a test with three logs of 3 million events each. A calculation that already needs almost the whole 55 seconds can thus still become unavailable. DSH installed as npm packages uses no readers. An archive that was replaced between the start of the Host process and the first application of the plugin, with old file times, or a DSH class whose methods were replaced inside the running Host is not noticed. Checked only on Windows with rc.4 and an isolated corpus.
+
 ## 0.10.3 scope loading (PERF01)
 
 On 4 December 2026 the Owner accepted the serial implementation of `DUS-PERF-01` / `PERF01`, frozen at tree `d18f9ac309c8693c206cfc4341cc89bc5c015a21` against baseline commit `6d422660a35f186a14999eed9338b2bd6e33b194`. It was integrated locally into 0.10.3. The acceptance covers that exact source and retains the limits of the independent review and Desktop checks below.
@@ -148,6 +187,9 @@ Balance is not written to the Session. Session logs reject unknown event types, 
 - `lib/index.js`: Host plugin, configuration schema, `billingLedger` projection, session-query aggregation, Session Controller provider resolution, and balance RPC.
 - `lib/client.js`: responsive Usage & Billing footer, accounting detail popup, progressive Session/Subagents/Local Today/Balance state, localization, and Balance polling.
 - `lib/usage.js`: shared provider-usage normalization/fold for messages, attempts, streams, retries, replacement, inherited-prefix filtering, and reasoning presence.
+- `lib/session-usage.js`: The pure fold of one Session into cost and tokens, shared by the Host and its reader processes.
+- `lib/parallel-read.js`, `lib/session-worker.js`: Experimental, default-off [parallel reads](#experimental-parallel-reads).
+- `lib/local-cache.js`: Experimental, default-off [Local Today restart cache](#experimental-local-today-restart-cache).
 - `lib/pricing.js`: Historical price periods, announcement archive, price overrides, cost calculation, and Beijing-time peak/off-peak classification.
 - `lib/billing-calendar/index.js`: The single program entry point for annual statutory-holiday data and Host date queries. `2026.js` and `2027.js` contain their respective complete official holiday spans.
 - `docs/BILLING_CALENDAR.md`: Holiday-pricing evidence, calendar sources, missing-year fallback, and annual maintenance.
@@ -234,6 +276,10 @@ Before submitting, run:
 node --check lib/index.js
 node --check lib/client.js
 node --check lib/usage.js
+node --check lib/session-usage.js
+node --check lib/parallel-read.js
+node --check lib/session-worker.js
+node --check lib/local-cache.js
 node --check lib/pricing.js
 npm test
 npm run check:language

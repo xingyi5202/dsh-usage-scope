@@ -3,8 +3,11 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 import { holidaySpansForClient } from "../lib/billing-calendar/index.js";
+import { captureLoadedCode, createLocalCache } from "../lib/local-cache.js";
+import { createParallelReader } from "../lib/parallel-read.js";
 import { bandForTime, costOf, localDayStart, mergePricing } from "../lib/pricing.js";
-import { addBuckets, applyUsageEvent, cacheHitOf, emptyUsageState, subtractBuckets } from "../lib/usage.js";
+import * as sessionUsage from "../lib/session-usage.js";
+import { applyUsageEvent, cacheHitOf, emptyUsageState } from "../lib/usage.js";
 
 const source = await readFile(new URL("../lib/index.js", import.meta.url), "utf8");
 const DOCUMENTED_PEAK_HOURS = Object.freeze([9, 10, 11, 14, 15, 16, 17]);
@@ -32,20 +35,21 @@ function loadHostApplyFromSource(overrides = {}) {
 		.replace("export { apply, Config };", "")
 		.replace("export default plugin;", "")
 		.replace(/^export /gm, "")
+		.replace("import.meta.url", JSON.stringify(new URL("../lib/index.js", import.meta.url).href))
 		+ "\nglobalThis.__applyHostForTest = apply;";
 	const context = {
 		z,
 		zod,
-		costOf,
-		bandForTime,
+		...sessionUsage,
+		createParallelReader,
 		localDayStart,
 		mergePricing,
+		captureLoadedCode,
+		createLocalCache,
 		holidaySpansForClient,
-		addBuckets,
 		applyUsageEvent,
 		cacheHitOf,
 		emptyUsageState,
-		subtractBuckets,
 		Response,
 		AbortController,
 		TextDecoder,
