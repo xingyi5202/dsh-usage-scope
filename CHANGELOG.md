@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Name the project, `dsh-usage-scope`, in the copyright line of the MIT License. The license terms are unchanged.
+
 ## [0.11.1] - 2026-12-23
 
 ### Changed
