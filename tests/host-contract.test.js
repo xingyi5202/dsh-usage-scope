@@ -5,7 +5,7 @@ import vm from "node:vm";
 import { holidaySpansForClient } from "../lib/billing-calendar/index.js";
 import { captureLoadedCode, createLocalCache } from "../lib/local-cache.js";
 import { createParallelReader } from "../lib/parallel-read.js";
-import { bandForTime, costOf, localDayStart, mergePricing } from "../lib/pricing.js";
+import { bandForTime, costOf, localDayStart, mergePricing, priceHistory } from "../lib/pricing.js";
 import * as sessionUsage from "../lib/session-usage.js";
 import { applyUsageEvent, cacheHitOf, emptyUsageState } from "../lib/usage.js";
 
@@ -44,6 +44,7 @@ function loadHostApplyFromSource(overrides = {}) {
 		createParallelReader,
 		localDayStart,
 		mergePricing,
+		priceHistory,
 		captureLoadedCode,
 		createLocalCache,
 		holidaySpansForClient,
@@ -5145,4 +5146,68 @@ test("concurrent catalog misses stay bound to the registration that produced the
 		assert.equal(opens, closes, "all read handles close once across both traversals");
 		assert.equal(harness.clock.pending, 0);
 	} finally { releaseFirstClose.resolve(); harness.dispose(); }
+});
+
+async function makePriceHistoryRoute(config) {
+	const routes = [];
+	const connectionCtx = {
+		connection: { fetch: { register(route) { routes.push(route); return () => {}; } } },
+		get() { return undefined; },
+		effect(effect) { effect(); }
+	};
+	await applyHost({ sessionProjections: { register() {} }, inject(_dependencies, callback) { callback(connectionCtx); } }, config);
+	const route = routes.find((candidate) => candidate.path === "/api/usage-scope/getPriceHistory");
+	assert.ok(route, "Host registers the price history route on the shared /api registry");
+	assert.deepEqual(Array.from(route.methods), ["POST"]);
+	assert.equal(route.requestBody, "buffered");
+	return route;
+}
+
+const PRICE_HISTORY_RPC = { type: "client-request", rpcId: "rpc-price-history", method: "usage-scope/getPriceHistory", payload: {} };
+
+test("the price history route answers with prices only, from the table that the ledger uses", async () => {
+	const overridePricing = { "my-model": { cny: { peak: { cacheHit: 1, cacheMiss: 2, output: 3 }, valley: { cacheHit: 1, cacheMiss: 2, output: 3 } } } };
+	const route = await makePriceHistoryRoute({
+		enableCost: true, cnyEnabled: true, usdEnabled: false, overridePricing, peakHours: [9],
+		balance: { enabled: true, apiBase: "https://private.example/secret-base" },
+		localCache: { enabled: true, sourceRoot: "C:\\secret\\sessions", cacheDir: "C:\\secret\\cache" }
+	});
+	const response = await makeRpcRequest(route, PRICE_HISTORY_RPC, "getPriceHistory");
+	assert.equal(response.status, 200);
+	const text = await response.text();
+	const message = JSON.parse(text);
+	assert.equal(message.type, "server-response");
+	assert.equal(message.rpcId, "rpc-price-history");
+	assert.equal(message.result.ok, true);
+	assert.deepEqual(message.result.value, JSON.parse(JSON.stringify(priceHistory(mergePricing(overridePricing), ["CNY"]))));
+	assert.deepEqual(Object.keys(message.result.value), ["currencies", "models"]);
+	assert.doesNotMatch(text, /secret|private\.example|peakHours|sourceRoot|apiKeyEnv/);
+});
+
+test("the price history route rejects invalid requests like the other routes", async () => {
+	const route = await makePriceHistoryRoute({ enableCost: true, cnyEnabled: true });
+	for (const [name, body] of [
+		["no JSON", "not json"],
+		["null", "null"],
+		["no type", { ...PRICE_HISTORY_RPC, type: undefined }],
+		["a response envelope", { ...PRICE_HISTORY_RPC, type: "server-response" }],
+		["no rpcId", { ...PRICE_HISTORY_RPC, rpcId: undefined }],
+		["a numeric rpcId", { ...PRICE_HISTORY_RPC, rpcId: 7 }],
+		["another method", { ...PRICE_HISTORY_RPC, method: "usage-scope/getUsageScopes" }]
+	]) {
+		const response = await makeRpcRequest(route, body, "getPriceHistory");
+		assert.equal(response.status, 400, name);
+		assert.doesNotMatch(await response.text(), /deepseek/, name);
+	}
+});
+
+test("price history leaves the billing projection state, wire view and version unchanged", async () => {
+	const projection = await makeBillingProjection({ usdEnabled: true });
+	assert.equal(projection.stateVersion, 10);
+	const state = projection.init(undefined, 0);
+	assert.deepEqual(Object.keys(state).sort(), ["cumulative", "pricingKnown", "today", "todayStamp", "unpricedSampleCount", "usage"]);
+	assert.deepEqual(Object.keys(state.usage).sort(), ["currentModel", "currentProvider", "incompleteSampleCount", "inheritedEventCount",
+		"last", "reasoningReported", "tokens", "unreportedReasoningSampleCount", "usageFatal", "usageKnown"]);
+	assert.deepEqual(Object.keys(projection.wire.view(state)).sort(), ["balanceEnabled", "cumulative", "currencies", "enabled",
+		"peakHours", "pricingKnown", "publicHolidaySpans", "reasoningReported", "today", "usageKnown"]);
 });

@@ -4,7 +4,15 @@ This file records user-visible changes. For development context and technical de
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.12.0] - 2026-12-24
+
+### Added
+
+- Add a price history view to the usage detail popup, opened with **Price history**. For a model and an enabled currency it shows step charts of the cache-hit, cache-miss and output prices in peak and off-peak periods, the values of a selected period, and a table of all periods with links to the official announcements or the price page. Models priced with `overridePricing` show the configured prices without official periods. Restart DSH after updating.
+
+### Fixed
+
+- Keep the detail popup below the title bar of DSH Desktop on Windows. A tall popup could extend into it, where the title bar and the window buttons took the pointer from its controls.
 
 ### Changed
 

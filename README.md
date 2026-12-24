@@ -19,6 +19,7 @@ The project and installable DSH package are named `dsh-usage-scope`. Its Host an
 - Shows cumulative and current client-local-day cost, an independent Local Today profile total, and the selected provider's balance in CNY and USD.
 - Reuses verified Session totals and reads related usage and subagent catalogs together where supported. The first Local Today calculation can still take time on a large profile.
 - Offers two experimental options for large profiles, both off by default: a restart cache for Local Today and parallel reads with extra processes. [Setup](#experimental-local-today-options)
+- Shows the price history of each model in the detail popup: step charts and a table of cache-hit, cache-miss, and output prices in peak and off-peak periods.
 - Replays each event using its historical model price, cache buckets, output tokens, and Beijing-time pricing period.
 - Shows the current Beijing date type and pricing period: weekday peak/off-peak, weekend off-peak, or a named statutory holiday. The interface displays localized holiday names.
 - Saturday, Sunday (including makeup workdays), and bundled Chinese statutory holidays always use off-peak prices. Complete custom prices can be supplied for built-in or additional models.
@@ -45,15 +46,16 @@ The project and installable DSH package are named `dsh-usage-scope`. Its Host an
 - Version `0.10.4` supports the official API-key provider labels in DSH `v0.3.0-rc.4` and `v0.2.2-rc.5`. An isolated rc.4 Host and web renderer loaded the plugin and the Host answered the three usage scopes. Open-session Desktop footer layout and switching remain unverified, as does real-account balance access. Broader runtime qualification remains open. [Compatibility scope](DEVELOPMENT.md#0104-host-compatibility)
 - Version `0.11.0` was checked on DSH `v0.3.0-rc.4`: isolated Hosts loaded the plugin and answered the three usage scopes. The minimum DSH version is unchanged. Real-account balance and broader runtime qualification remain open. [Compatibility scope](DEVELOPMENT.md#0110-host-compatibility)
 - Version `0.11.1` was checked in the same way on the official DSH Desktop `v0.3.0-rc.5`, including its application window. The [experimental Local Today options](#experimental-local-today-options) require DSH `v0.3.0-rc.4` or later. They were validated on Windows with `v0.3.0-rc.4` and `v0.3.0-rc.5`; compatibility with later versions has not been verified. Real-account balance and broader runtime qualification remain open. [Compatibility scope](DEVELOPMENT.md#0111-host-compatibility)
+- Version `0.12.0` adds the price history view. Its Host route was called on an isolated web Host of DSH `v0.3.0-rc.5`. The view was checked on DSH Desktop `v0.3.0-rc.5` on Windows, at one window size, in Chinese with the light theme: it opened and showed Flash and Pro prices in CNY and USD, and period selection by slider and keyboard, scrolling, Escape and an announcement link in the system browser worked. A correction made after that check keeps the popup below the Windows title bar. In the same window, Back and Close then worked with the tall popup of `deepseek-v4-pro`. The minimum DSH version is unchanged. [Validation scope](DEVELOPMENT.md#0120-price-history)
 - Desktop uses the separate `desktop` profile. Enable cost settings in that profile after installation.
 - Local Today reads the active profile's Session logs through DSH SessionQuery, independent of API-key or account-login authentication. It uses the public `observeSession` read path when available and falls back to `readSession`; the Desktop renderer supplies the local IANA time zone.
 - The plugin is ESM JavaScript and depends on `@deepseek-ai/schemastery` and `zod`.
 
 ~~~text
 lib/index.js             Host plugin, billing projection, provider/tree aggregation, and RPC routes
-lib/client.js            Responsive Usage & Billing UI, accounting detail, localization, and balance polling
+lib/client.js            Responsive Usage & Billing UI, accounting detail, price history, localization, and balance polling
 lib/usage.js             Shared provider-usage fold for Session and Subagents accounting
-lib/pricing.js           Price tables, overrides, cost calculation, Beijing-time periods
+lib/pricing.js           Price tables, overrides, cost calculation, Beijing-time periods, price history data
 lib/session-usage.js     Cost and token fold of one Session
 lib/local-cache.js       Experimental restart cache for Local Today
 lib/parallel-read.js     Experimental parallel reads; lib/session-worker.js is the reader process
@@ -81,6 +83,8 @@ Session, Subagents and Local Today each display their result as soon as it is re
 - **Balance** is the selected provider's independent balance.
 
 The detail popup adds per-scope cache hit and sequential token rows for input, cache read, cache write, output, and reasoning. Ready scopes do not show a redundant status badge; partial, unknown, and unavailable states remain visible. Subagents status follows descendant usage independently of the Session's pricing. `Partial` marks incomplete membership and can appear together with `Cost unknown`; observed unpriced usage never becomes a zero amount. When complete membership confirms there are no Subagents, the compact scope shows `Not used` and the detail shows only a concise explanation. Multi-Agent tree total remains a lightweight explanatory line, not a primary component.
+
+**Price history** in the detail popup replaces the usage details with the prices of one model in one enabled currency, and **Back** returns. It starts with the open Session's model when that model has a price, and otherwise with `deepseek-flash`. Three step charts show the cache-hit, cache-miss, and output prices per million tokens from the model's first recorded price, each with a peak and an off-peak line. Select a period with the pointer or the slider to read its values. The table lists every period, newest first, with its effective date and a link to the official announcement, or to the current price page where no dated announcement is recorded. Times are Beijing time (UTC+8). Periods a day apart nearly coincide on the time axis; use the slider or the table for them. A model with `overridePricing` is marked as custom pricing and shows the configured prices, which apply to its whole history. A peak or off-peak price that is not complete in every enabled currency is shown as unknown in each of them, because its cost is unknown. Cache-write prices are not shown.
 
 On DSH `v0.2.2-rc.5`, a blank new Session starts with a centered input and no billing footer. Once the conversation footer appears, it follows the input card's width and width limit even before native statistics are available. Removing it restores the native dock's sizing.
 

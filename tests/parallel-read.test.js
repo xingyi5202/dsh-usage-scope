@@ -437,6 +437,7 @@ test("unsupported Hosts, small corpora and changed plugin code use no readers", 
 	const foreign = (name) => ({ [name]: real }) => ({ [name]: new Proxy({}, { get: (_target, key) => typeof real[key] === "function" ? real[key].bind(real) : real[key] }) });
 	for (const [what, options] of Object.entries({
 		...Object.fromEntries(["store", "data", "persistence"].map((key) => [`${key} before the minimum version`, { packages: swap(key, { version: "0.3.0-rc.3" }) }])),
+		...Object.fromEntries(["store", "data", "persistence"].map((key) => [`${key} without a version`, { packages: swap(key, { version: undefined }) }])),
 		"a profile's own copy": { packages: swap("data", { scope: "profile" }) },
 		"a missing package": { packages: space.packages.slice(1) },
 		"no package table": { packages: null },

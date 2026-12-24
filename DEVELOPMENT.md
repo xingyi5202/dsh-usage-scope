@@ -17,6 +17,24 @@ This guide records technical context, key decisions, and handoff information. In
 - Package/project identity is `dsh-usage-scope`; Host and Loader ID and RPC prefix are `usage-scope`; the client module ID is `dsh-usage-scope`; locale keys use `usageScope`. The configuration fields and defaults of earlier versions and the `billingLedger` projection key remain unchanged; 0.11.0 adds the optional fields `localCache` and `readWorkers`. The current state version is listed above.
 - At the 2026-11-25 migration preflight, public repository ID `1341569357` was named `xingyi5202/dsh-stats-decimal`. Read-only GitHub metadata now confirms that same ID as `xingyi5202/dsh-usage-scope`. The local `origin` is `git@github.com:xingyi5202/dsh-usage-scope.git` (SSH); the public GitHub installation URL copied from the Code menu is HTTPS, and both identify the same repository.
 
+## 0.12.0 price history
+
+**Route.** The view requests `POST /api/usage-scope/getPriceHistory`, registered on Connection's shared `/api` registry and validated like the other routes; the payload is not used. `priceHistory()` in `lib/pricing.js` builds the answer from the merged price table that the ledger uses and the enabled currencies: per model its periods, with the peak and off-peak prices that apply in each, the reason and source links, and the notices shown beside them. It contains no credential, Session content, path or other configuration. A peak or off-peak band is known only if it is complete in every enabled currency (`cacheHit`, `cacheMiss` and `output` valid, and `cacheWrite` valid if set), which is the rule by which the ledger prices it; otherwise it is `null` in each currency and shown as unknown. An overridden or added model has one undated period and no announcements. A notice without a price step names its model in `noteFor`.
+
+**Prices stay out of the projection.** The `billingLedger` state, wire view and `stateVersion: 10` are unchanged. The table is fixed for the life of the Host process and is needed only while the view is open, so it is not sent with every projection update.
+
+**Client.** The view is mounted only while shown: each opening requests the data again, and leaving the view or closing the popup cancels the request and discards a late answer. A failed, unanswered (20 seconds) or unusable answer shows a retry. A client updated before the Host has restarted gets no route and shows the same state. The charts are SVG drawn with React, and links open through the Desktop window's handling of new windows.
+
+**Placement.** Both views of the popup are positioned from the footer and kept 12 pixels inside the window. DSH Desktop on Windows lays its 40-pixel title bar over the top of the page: a window drag row, which takes the pointer from anything under it whatever the stacking order, and the native window buttons. DSH subtracts elements portalled to the document body from drag rows on macOS only, and `no-drag` alone would leave the popup under the native buttons. `computeDetailPosition()` therefore starts the popup at least 12 pixels below the title bar, using the marker and height that the Desktop preload puts on the root element (`data-windows-titlebar`, `--dsh-windows-titlebar-height`). Without them, as in the web Host, placement is unchanged. The space is also kept in full screen.
+
+**Limits.** Cache-write prices are not shown. The periods that start on 24 and 25 April 2026 last one day each and are at most about two pixels wide on the time axis, one in the narrow popup; the slider and the table reach each one. The 25 and 26 April periods link to the current price page because no dated announcement is recorded for them. No prices are listed for announcements before V4.
+
+**Checks.** On 24 December 2026 the route was called on an isolated web Host of the installed DSH Desktop rc.5 with a synthetic profile and a copy of the plugin: the answer matched `priceHistory()` for the configured table, and invalid requests, a request without a session cookie and one from another origin were rejected. Route registration and external-link handling were also read in the DSH 0.3.0-rc.4 source. `tests/layout-browser.test.js` runs the real client in headless Chromium at popup widths of 600 and 320 pixels, in light and dark themes and in English and Chinese. It uses a minimal hooks runtime in place of React and DSH's token values in place of its stylesheets.
+
+**Desktop window.** On 24 December 2026 the view was checked on DSH Desktop 0.3.0-rc.5 on Windows, in one window of about 1280 by 820 pixels, in Chinese with the light theme: it opened and showed Flash and Pro prices in CNY and USD, and period selection by slider and keyboard, scrolling, Escape and an announcement link in the system browser worked. With `deepseek-v4-pro` the popup started 12 pixels below the top of the window, and clicks on Back and Close had no effect, except in the lowest few pixels of Back.
+
+**Title bar correction.** It was made after that check. In a repeat check on the same day in the same DSH Desktop window, the `deepseek-v4-pro` popup started below the title bar, and mouse clicks on the upper part of Back and Close worked. `tests/client-contract.test.js` checks the positions, and `tests/layout-browser.test.js` runs the real client with the title bar marker in headless Chromium. In addition, a separate application on the Electron 44.11.5 runtime of Desktop rc.5 showed the real client in a synthetic copy of the Desktop frame with the same title bar height, in windows of 1280 by 820 and 520 by 600 pixels at a display scale of 100%, in Chinese with the light theme. `WM_NCHITTEST` sent to that window returned, for the previous placement, title bar or window button codes over Back, Close and Price history, and for the corrected placement the client area at every sampled point of every control. This shows what Windows is told about a point; no mouse input was sent in that application. Full screen, other display scales, page zoom, a screen reader, macOS and Linux were not checked.
+
 ## 0.11.1 Host compatibility
 
 **Source contracts.** The official rc.5 application archive was compared file by file with the rc.4 one. In DSH's own packages only the PowerShell tool, the terminal card that displays shell results, build identifiers and native helpers for screen and window functions changed, apart from version numbers. All packages that the plugin depends on or that the experimental options check are otherwise identical, and so is the Desktop Host entry. Some third-party packages were updated, among them `ws`, `lru-cache` and the AWS client packages.
@@ -235,13 +253,13 @@ Balance is not written to the Session. Session logs reject unknown event types, 
 
 ## Code map
 
-- `lib/index.js`: Host plugin, configuration schema, `billingLedger` projection, session-query aggregation, Session Controller provider resolution, and balance RPC.
-- `lib/client.js`: responsive Usage & Billing footer, accounting detail popup, progressive Session/Subagents/Local Today/Balance state, localization, and Balance polling.
+- `lib/index.js`: Host plugin, configuration schema, `billingLedger` projection, session-query aggregation, Session Controller provider resolution, and the balance, usage, and price history RPC routes.
+- `lib/client.js`: responsive Usage & Billing footer, accounting detail popup and its price history view, progressive Session/Subagents/Local Today/Balance state, localization, and Balance polling.
 - `lib/usage.js`: shared provider-usage normalization/fold for messages, attempts, streams, retries, replacement, inherited-prefix filtering, and reasoning presence.
 - `lib/session-usage.js`: The pure fold of one Session into cost and tokens, shared by the Host and its reader processes.
 - `lib/parallel-read.js`, `lib/session-worker.js`: Experimental, default-off [parallel reads](#experimental-parallel-reads).
 - `lib/local-cache.js`: Experimental, default-off [Local Today restart cache](#experimental-local-today-restart-cache).
-- `lib/pricing.js`: Historical price periods, announcement archive, price overrides, cost calculation, and Beijing-time peak/off-peak classification.
+- `lib/pricing.js`: Historical price periods, announcement archive, price overrides, cost calculation, price history data, and Beijing-time peak/off-peak classification.
 - `lib/billing-calendar/index.js`: The single program entry point for annual statutory-holiday data and Host date queries. `2026.js` and `2027.js` contain their respective complete official holiday spans.
 - `docs/BILLING_CALENDAR.md`: Holiday-pricing evidence, calendar sources, missing-year fallback, and annual maintenance.
 - `docs/PRICING_HISTORY.md`: Historical pricing evidence, timestamp precision, and announcement revisions.
@@ -351,10 +369,6 @@ For pricing changes, also verify:
 For an installation check, install through DSH Desktop's Add Plugin flow, enable cost and currency settings in `$DSH_HOME/profiles/desktop/cordis.patch.yml`, and restart Desktop. Check native StatsPills, the compact Session/Subagents/Local Today/Balance footer, detail token rows, unavailable/unknown states, balance display, date type, pricing period, and the 2×2/1×4 responsive layout.
 
 A Desktop manual check must use the Desktop app's plugin manager and the separate `desktop` profile. Verify native StatsPills, the compact footer, Local Today, subtree and no-descendant cases, and balance display with both API-key and account-login authentication. The one-column detail popup is deterministic-only at DSH's practical minimum window width.
-
-## Follow-up
-
-- Build a price-history step chart from `PRICE_HISTORY` with filters for model, currency, billing item, and peak/off-peak period.
 
 ## Release checks
 

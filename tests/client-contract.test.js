@@ -3,10 +3,11 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 import { holidaySpansForClient } from "../lib/billing-calendar/index.js";
+import { PRICE_HISTORY, PRICE_NOTICES, mergePricing, priceHistory } from "../lib/pricing.js";
 
 const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
 
-function loadBalanceTestApi(reactOverride, initialTime = Date.UTC(2026, 9, 10, 12)) {
+function loadBalanceTestApi(reactOverride, initialTime = Date.UTC(2026, 9, 10, 12), browser = {}) {
 	let clientExports;
 	let testTimeZone = "UTC";
 	const testIntl = Object.create(Intl);
@@ -15,7 +16,7 @@ function loadBalanceTestApi(reactOverride, initialTime = Date.UTC(2026, 9, 10, 1
 	};
 	const instrumented = source.replace(
 		"\n\t\tfunction apply(ctx)",
-		"\n\t\texports.__balanceTestApi = { subscribeBalance, refreshBalance, balanceEntries, refreshTasks, selectedProviderFromProjection, invalidateBalanceEntries, invalidateRemovedSessionBalance, BillingStatus, apply, parseUsageScopes, zoneAmountText, compactSingleText, compactPairText, compactAriaLabel, compactSubagentsText, compactSubagentsAriaLabel, cacheHitFromTokens, firstAvailableBalanceCurrency, balanceDisplayStatus, layoutModeForWidth, computeDetailPosition, formatCacheHit, formatTokenCount, zoneTokenRows, ZONE_CSS, ZONE_DOCK_ORDER, usageScopesSnapshot, subscribeUsageScopes, refreshUsageScopesPart, requestUsageScopesRefresh, usageScopesEntries, bindBalanceRpc(fn) { callGetBalance = fn; }, bindUsageScopesRpc(fn) { callGetUsageScopes = fn; } };\n\t\tfunction apply(ctx)"
+		"\n\t\texports.__balanceTestApi = { subscribeBalance, refreshBalance, balanceEntries, refreshTasks, selectedProviderFromProjection, invalidateBalanceEntries, invalidateRemovedSessionBalance, BillingStatus, apply, parseUsageScopes, zoneAmountText, compactSingleText, compactPairText, compactAriaLabel, compactSubagentsText, compactSubagentsAriaLabel, cacheHitFromTokens, firstAvailableBalanceCurrency, balanceDisplayStatus, layoutModeForWidth, computeDetailPosition, formatCacheHit, formatTokenCount, zoneTokenRows, ZONE_CSS, ZONE_DOCK_ORDER, usageScopesSnapshot, subscribeUsageScopes, refreshUsageScopesPart, requestUsageScopesRefresh, usageScopesEntries, PriceHistoryView, parsePriceHistory, formatRate, formatPriceDate, priceTimeAxis, priceStepPath, zh, en, bindBalanceRpc(fn) { callGetBalance = fn; }, bindUsageScopesRpc(fn) { callGetUsageScopes = fn; }, bindPriceHistoryRpc(fn) { callGetPriceHistory = fn; } };\n\t\tfunction apply(ctx)"
 	);
 	assert.notEqual(instrumented, source, "balance test hook insertion point should exist");
 	let now = initialTime;
@@ -39,7 +40,8 @@ function loadBalanceTestApi(reactOverride, initialTime = Date.UTC(2026, 9, 10, 1
 		createElement(type, props, ...children) { return { type, props: props ?? {}, children }; }
 	};
 	vm.runInNewContext(instrumented, {
-		window: { __ModuleLoader__: { load: ({ factory }) => { clientExports = factory(() => react); } } },
+		window: { __ModuleLoader__: { load: ({ factory }) => { clientExports = factory(() => react); } }, ...browser.window },
+		...(browser.document ? { document: browser.document } : {}),
 		AbortController,
 		Intl: testIntl,
 		Date: FakeDate,
@@ -842,6 +844,22 @@ test("usage scopes detail positioning stays inside the viewport and flips near t
 	assert.equal(above.placement, "above");
 	assert.ok(above.top >= 12);
 	assert.ok(above.maxHeight >= 120);
+});
+
+test("detail positioning keeps the popup below a Desktop title bar", () => {
+	const { api } = loadBalanceTestApi();
+	const viewport = { width: 1280, height: 820, titlebar: 40 };
+	const tall = { width: 600, height: 760 };
+	// Above the trigger: the popup ends 8px over it and starts 12px under the title bar.
+	const above = api.computeDetailPosition({ left: 400, top: 700, width: 600, height: 60, bottom: 760 }, tall, viewport);
+	assert.equal(above.placement, "above");
+	assert.equal(above.top, 52);
+	assert.equal(above.maxHeight, 640);
+	// A trigger in the upper part of the window leaves the room below it unchanged.
+	const below = api.computeDetailPosition({ left: 400, top: 60, width: 600, height: 40, bottom: 100 }, { width: 600, height: 500 }, viewport);
+	assert.equal(below.placement, "below");
+	assert.equal(below.top, 108);
+	assert.equal(below.maxHeight, 700);
 });
 
 test("progressive usage scopes deliver Session/Tree before Local Today resolves", async () => {
@@ -1784,4 +1802,460 @@ test("PERF01 late responses from an unmounted entry cannot publish into its repl
 		assert.ok(updates.every((snapshot) => snapshot[`${part}Value`]?.[part]?.today?.CNY !== 99));
 	}
 	releaseNew(); assert.equal(timers.size, 0);
+});
+
+// ---- price history view ----
+
+// Hooks with dependency tracking, so that the real effects and their cleanups
+// run. Refs of rendered elements are attached before the effects, as in React.
+function makeHookRenderer({ attach = () => {} } = {}) {
+	const slots = [];
+	let cursor = 0;
+	let pending = [];
+	let rendered = null;
+	let renderNow = null;
+	let writes = 0;
+	const changed = (index, dependencies) => {
+		const previous = slots[index];
+		return !previous || dependencies === undefined || dependencies.length !== previous.dependencies.length
+			|| dependencies.some((value, i) => !Object.is(value, previous.dependencies[i]));
+	};
+	const effect = (run, dependencies) => {
+		const index = cursor++;
+		if (!changed(index, dependencies)) return;
+		const cleanup = slots[index]?.cleanup;
+		slots[index] = { dependencies, cleanup };
+		pending.push(() => {
+			slots[index].cleanup?.();
+			slots[index].cleanup = run();
+		});
+	};
+	const react = {
+		Fragment: Symbol("Fragment"),
+		useState(initial) {
+			const index = cursor++;
+			if (!slots[index]) slots[index] = { value: typeof initial === "function" ? initial() : initial };
+			return [slots[index].value, (next) => {
+				writes += 1;
+				slots[index].value = typeof next === "function" ? next(slots[index].value) : next;
+			}];
+		},
+		useRef(initial) {
+			const index = cursor++;
+			if (!slots[index]) slots[index] = { current: initial };
+			return slots[index];
+		},
+		useEffect: effect,
+		useLayoutEffect: effect,
+		createElement(type, props, ...children) { return { type, props: props ?? {}, children }; }
+	};
+	const render = (next) => {
+		if (next) renderNow = next;
+		cursor = 0;
+		pending = [];
+		rendered = renderNow();
+		attach(rendered);
+		for (const run of pending) run();
+		cursor = 0;
+		pending = [];
+		rendered = renderNow();
+		attach(rendered);
+		for (const run of pending) run();
+		return rendered;
+	};
+	return {
+		react,
+		render,
+		get writes() { return writes; },
+		unmount() { for (const slot of slots) slot?.cleanup?.(); }
+	};
+}
+
+function allNodes(node, predicate, found = []) {
+	if (node === null || typeof node !== "object") return found;
+	if (!Array.isArray(node) && predicate(node)) found.push(node);
+	for (const child of Array.isArray(node) ? node : node.children ?? []) allNodes(child, predicate, found);
+	return found;
+}
+
+const hasClass = (name) => (node) => node.props?.className === name;
+
+const customPricing = {
+	// No USD prices: unknown to a ledger that has both currencies enabled.
+	"cny-only": { cny: { peak: { cacheHit: 1, cacheMiss: 2, output: 3 }, valley: { cacheHit: 1, cacheMiss: 2, output: 3 } } },
+	"my-model": {
+		cny: { peak: { cacheHit: 0.04, cacheMiss: 2, output: 8 }, valley: { cacheHit: 0.02, cacheMiss: 1 } },
+		usd: { peak: { cacheHit: 0.006, cacheMiss: 0.3, output: 1.2 }, valley: { cacheHit: 0.003, cacheMiss: 0.15, output: 0.6 } }
+	}
+};
+
+// The real Host data, through JSON as it travels, into the real client view.
+function priceAnswer(override = {}, currencies = ["CNY", "USD"]) {
+	return { ok: true, value: JSON.parse(JSON.stringify(priceHistory(mergePricing(override), currencies))) };
+}
+
+async function mountPriceHistory({ sessionModel = null, locale = "en", rpc, override = customPricing, currencies } = {}) {
+	const renderer = makeHookRenderer();
+	const harness = loadBalanceTestApi(renderer.react);
+	const { api } = harness;
+	const calls = [];
+	api.bindPriceHistoryRpc((channel, endpoint, payload, signal) => {
+		calls.push({ channel, endpoint, payload, signal });
+		return rpc ? rpc(calls.length) : Promise.resolve(priceAnswer(override, currencies));
+	});
+	const layouts = [];
+	const dictionary = api[locale];
+	const t = (key, values = {}) => (dictionary[key] ?? key).replace(/\{(\w+)\}/g, (_match, name) => String(values[name] ?? ""));
+	const props = { t, sessionModel, onLayout: () => layouts.push(true), onRetry: () => layouts.push("retry") };
+	const render = () => renderer.render(() => api.PriceHistoryView(props));
+	render();
+	await harness.advance(0);
+	return {
+		...harness, renderer, calls, layouts, render,
+		view: render(),
+		choose(filter, value) {
+			const select = allNodes(render(), (node) => node.type === "select" && node.props["data-filter"] === filter)[0];
+			select.props.onChange({ target: { value } });
+			return render();
+		}
+	};
+}
+
+const selectValue = (view, filter) => allNodes(view, (node) => node.type === "select" && node.props["data-filter"] === filter)[0].props.value;
+const tableRows = (view) => allNodes(view, (node) => node.type === "tbody").map((body) => ({
+	head: renderedNodeText(body.children.flat()[0]),
+	links: allNodes(body, (node) => node.type === "a").map((link) => link.props.href),
+	cells: allNodes(body, (node) => node.type === "td").map(renderedNodeText)
+}));
+
+test("price history asks once, on mount, and lists every period newest first with its announcement", async () => {
+	const { view, calls, layouts } = await mountPriceHistory({ sessionModel: "deepseek-v4-pro" });
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].channel, "/api");
+	assert.equal(calls[0].endpoint, "usage-scope/getPriceHistory");
+	assert.deepEqual(Object.keys(calls[0].payload), []);
+	assert.ok(layouts.length >= 2, "the popup is told to reposition for the loading and the loaded height");
+	assert.equal(selectValue(view, "model"), "deepseek-v4-pro");
+	assert.equal(selectValue(view, "currency"), "CNY");
+	const rows = tableRows(view);
+	assert.deepEqual(rows.map((row) => row.head.match(/^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?/)[0]),
+		["2026-08-17 00:00", "2026-04-26", "2026-04-25", "2026-04-24"]);
+	assert.deepEqual(rows[0].cells, ["0.3", "9", "27", "0.15", "4.5", "13.5"]);
+	assert.deepEqual(rows[1].cells, ["0.025", "3", "6", "0.025", "3", "6"]);
+	assert.deepEqual(rows[0].links, ["https://api-docs.deepseek.com/news/news260813/"]);
+	assert.deepEqual(rows[1].links, ["https://api-docs.deepseek.com/quick_start/pricing/"]);
+	assert.match(rows[0].head, /Announcement/);
+	assert.match(rows[1].head, /Price page/);
+	for (const link of allNodes(view, (node) => node.type === "a")) {
+		assert.equal(link.props.target, "_blank");
+		assert.equal(link.props.rel, "noopener noreferrer");
+	}
+	assert.deepEqual(allNodes(view, (node) => node.props?.["data-notice"] !== undefined).map((node) => node.props["data-notice"]),
+		["v4-pro-permanent-price", "v4-pro-routing-to-flash"]);
+	const notes = renderedNodeText(allNodes(view, hasClass("dsh-us-history-notes"))[0]);
+	assert.match(notes, /2026-06-01: the 75% discount/);
+	assert.match(notes, /2026-09-10.*2026-09-14 12:00/);
+});
+
+test("price history uses the interface language for text, links and dates", async () => {
+	const { view } = await mountPriceHistory({ sessionModel: "deepseek-v4-pro", locale: "zh" });
+	const rows = tableRows(view);
+	assert.deepEqual(rows[0].links, ["https://api-docs.deepseek.com/zh-cn/news/news260813/"]);
+	assert.match(rows[0].head, /启用峰谷定价.*公告/);
+	for (const link of allNodes(view, (node) => node.type === "a")) assert.match(link.props.href, /\/zh-cn\//);
+	// One wording for the discount, in the table and in the note.
+	const notes = renderedNodeText(allNodes(view, hasClass("dsh-us-history-notes"))[0]);
+	assert.match(notes, /2\.5 折价格转为正式价格/);
+	assert.doesNotMatch(renderedNodeText(view), /75%/);
+	assert.match(rows[2].head, /限时 2\.5 折/);
+});
+
+test("price history defaults to the Session model only when it has a price", async () => {
+	for (const [sessionModel, expected] of [
+		["deepseek-v4-flash-vision-exp", "deepseek-v4-flash-vision-exp"],
+		["my-model", "my-model"],
+		["cny-only", "deepseek-flash"],
+		["no-such-model", "deepseek-flash"],
+		["empty-model", "deepseek-flash"],
+		[null, "deepseek-flash"]
+	]) {
+		const { view } = await mountPriceHistory({ sessionModel, override: { ...customPricing, "empty-model": {} } });
+		assert.equal(selectValue(view, "model"), expected, String(sessionModel));
+	}
+});
+
+test("custom pricing is labelled, undated and without official steps, links or notes", async () => {
+	const history = await mountPriceHistory({ override: { ...customPricing, "deepseek-v4-pro": { cny: { peak: { output: 99 } } } } });
+	for (const model of ["my-model", "deepseek-v4-pro"]) {
+		const view = history.choose("model", model);
+		assert.match(renderedNodeText(allNodes(view, hasClass("dsh-us-history-custom"))[0]), /Custom pricing/);
+		const rows = tableRows(view);
+		assert.equal(rows.length, 1);
+		assert.match(rows[0].head, /^All dates Custom pricing/);
+		assert.equal(allNodes(view, (node) => node.type === "a").length, 0);
+		assert.equal(allNodes(view, (node) => node.props?.["data-notice"] !== undefined).length, 0);
+		assert.equal(allNodes(view, (node) => node.type === "input").length, 0);
+		assert.equal(allNodes(view, hasClass("dsh-us-time-tick")).length, 0);
+	}
+	const view = history.choose("model", "my-model");
+	assert.deepEqual(tableRows(view)[0].cells, ["0.04", "2", "8", "Unknown", "Unknown", "Unknown"]);
+	const dollars = history.choose("currency", "USD");
+	// The CNY price that is missing makes the band unknown in USD as well.
+	assert.deepEqual(tableRows(dollars)[0].cells, ["0.006", "0.3", "1.2", "Unknown", "Unknown", "Unknown"]);
+	assert.match(renderedNodeText(allNodes(dollars, (node) => node.type === "caption")[0]), /USD per million tokens/);
+});
+
+test("a model missing an enabled currency is unknown in the chart, table and readout", async () => {
+	const history = await mountPriceHistory();
+	for (const currency of ["CNY", "USD"]) {
+		history.choose("model", "cny-only");
+		const view = history.choose("currency", currency);
+		assert.equal(allNodes(view, hasClass("dsh-us-history-custom")).length, 1);
+		assert.deepEqual(tableRows(view)[0].cells, Array(6).fill("Unknown"));
+		assert.deepEqual(allNodes(view, hasClass("dsh-us-selection-value")).map(renderedNodeText), Array(6).fill("Unknown"));
+		assert.equal(allNodes(view, hasClass("dsh-us-chart-empty")).length, 3);
+		assert.deepEqual(allNodes(view, (node) => node.type === "path").map((node) => node.props.d), Array(6).fill(""));
+	}
+	// With CNY alone enabled the ledger prices it, and the view shows it.
+	const single = await mountPriceHistory({ sessionModel: "cny-only", currencies: ["CNY"] });
+	assert.equal(selectValue(single.view, "model"), "cny-only");
+	assert.deepEqual(tableRows(single.view)[0].cells, ["1", "2", "3", "1", "2", "3"]);
+});
+
+const customLabelText = {
+	en: {
+		priced: "Custom pricing (overridePricing): these prices apply to the whole history.",
+		unpriced: "Custom pricing (overridePricing): the price is unknown because the configuration is not complete in every enabled currency."
+	},
+	zh: {
+		priced: "自定义价格（overridePricing）：这些价格适用于全部历史。",
+		unpriced: "自定义价格（overridePricing）：配置并非在每个启用币种下都完整，因此价格未知。"
+	}
+};
+const customLabels = (view) => allNodes(view, hasClass("dsh-us-history-custom")).map(renderedNodeText);
+
+test("custom pricing without any known price says why the price is unknown", async () => {
+	for (const locale of ["en", "zh"]) {
+		const history = await mountPriceHistory({ locale, override: { ...customPricing, "empty-model": {} } });
+		for (const model of ["cny-only", "empty-model"]) {
+			for (const currency of ["CNY", "USD"]) {
+				history.choose("model", model);
+				const view = history.choose("currency", currency);
+				assert.deepEqual(customLabels(view), [customLabelText[locale].unpriced], `${locale}/${model}/${currency}`);
+			}
+		}
+	}
+});
+
+test("custom pricing with a known price keeps its label and official pricing has none", async () => {
+	for (const locale of ["en", "zh"]) {
+		const history = await mountPriceHistory({ locale });
+		const unknown = locale === "zh" ? "未知" : "Unknown";
+		for (const currency of ["CNY", "USD"]) {
+			// my-model: a known peak band and an unknown off-peak band.
+			history.choose("model", "my-model");
+			let view = history.choose("currency", currency);
+			assert.deepEqual(tableRows(view)[0].cells.slice(3), Array(3).fill(unknown));
+			assert.deepEqual(customLabels(view), [customLabelText[locale].priced], `${locale}/my-model/${currency}`);
+			view = history.choose("model", "deepseek-v4-pro");
+			assert.deepEqual(customLabels(view), [], `${locale}/deepseek-v4-pro/${currency}`);
+		}
+		// With CNY alone enabled the same configuration has known prices.
+		const single = await mountPriceHistory({ locale, sessionModel: "cny-only", currencies: ["CNY"] });
+		assert.deepEqual(customLabels(single.view), [customLabelText[locale].priced], `${locale}/cny-only`);
+	}
+});
+
+test("the three charts share one time axis and start their price axis at zero", async () => {
+	const history = await mountPriceHistory({ sessionModel: "deepseek-v4-pro" });
+	const charts = allNodes(history.view, hasClass("dsh-us-chart"));
+	assert.deepEqual(charts.map((chart) => chart.props["data-item"]), ["cacheHit", "cacheMiss", "output"]);
+	assert.deepEqual(charts.map((chart) => renderedNodeText(allNodes(chart, hasClass("dsh-us-chart-max"))[0])), ["¥1", "¥12", "¥27"]);
+	const paths = charts.map((chart) => ["dsh-us-line-peak", "dsh-us-line-valley"]
+		.map((name) => allNodes(chart, hasClass(name))[0].props.d));
+	const starts = paths[0][0].match(/[ML][\d.]+/g).map((point) => point.slice(1));
+	for (const [peak, valley] of paths) {
+		assert.deepEqual(peak.match(/[ML][\d.]+/g).map((point) => point.slice(1)), starts, "common time axis");
+		assert.equal(valley.split("M").length, 2, "one unbroken line");
+	}
+	// Equal until peak/off-peak pricing began, different afterwards.
+	assert.equal(paths[2][0].split("L").slice(0, -2).join("L"), paths[2][1].split("L").slice(0, -2).join("L"));
+	assert.notEqual(paths[2][0], paths[2][1]);
+	// The launch price is the highest and the peak price of August the highest of its chart.
+	assert.match(paths[1][0], /^M0 6L/);
+	assert.match(paths[2][0], / 6L1000 6$/);
+	const gap = history.choose("model", "my-model");
+	const unknown = allNodes(gap, hasClass("dsh-us-line-valley")).map((node) => node.props.d);
+	assert.deepEqual(unknown, ["", "", ""], "an unknown price draws no line, not a line at zero");
+});
+
+test("pointer and keyboard select a period and read its values", async () => {
+	const history = await mountPriceHistory({ sessionModel: "deepseek-v4-pro" });
+	const values = (view) => allNodes(view, hasClass("dsh-us-selection-value")).map(renderedNodeText);
+	assert.deepEqual(values(history.view), ["¥0.3", "¥0.15", "¥9", "¥4.5", "¥27", "¥13.5"]);
+	const slider = (view) => allNodes(view, (node) => node.type === "input")[0];
+	assert.deepEqual([slider(history.view).props.type, slider(history.view).props.min, slider(history.view).props.max, slider(history.view).props.value],
+		["range", 0, 3, 3]);
+	slider(history.view).props.onChange({ target: { value: "1" } });
+	let view = history.render();
+	assert.deepEqual(values(view), ["¥0.25", "¥0.25", "¥3", "¥3", "¥6", "¥6"]);
+	assert.match(slider(view).props["aria-valuetext"], /^2026-04-25; 75% limited-time discount; Cache hit: Peak ¥0\.25, Off-peak ¥0\.25;/);
+	const plot = allNodes(view, hasClass("dsh-us-chart-plot"))[0];
+	const pointer = (clientX) => ({ clientX, currentTarget: { getBoundingClientRect: () => ({ left: 100, width: 200 }) } });
+	plot.props.onPointerMove(pointer(100));
+	assert.equal(slider(history.render()).props.value, 0);
+	plot.props.onPointerDown(pointer(299));
+	assert.equal(slider(history.render()).props.value, 3);
+	view = history.choose("model", "deepseek-v4-flash");
+	assert.equal(slider(view).props.value, slider(view).props.max, "another model starts at its latest period");
+});
+
+test("a failed, missing or unusable route shows a retry that asks again", async () => {
+	for (const [name, answer] of [
+		["a missing route", () => Promise.reject(new Error("transport failure for /api/usage-scope/getPriceHistory: HTTP 404"))],
+		["a refused call", () => Promise.resolve({ ok: false, error: { code: "x" } })],
+		["another shape", () => Promise.resolve({ ok: true, value: {} })],
+		["a synchronous failure", () => { throw new Error("no channel"); }]
+	]) {
+		const history = await mountPriceHistory({ rpc: (call) => call === 1 ? answer() : Promise.resolve(priceAnswer()) });
+		assert.equal(history.view.props.role, "alert", name);
+		assert.match(renderedNodeText(history.view), /could not be loaded/);
+		allNodes(history.view, hasClass("dsh-us-button dsh-us-retry"))[0].props.onClick();
+		history.render();
+		await history.advance(0);
+		assert.equal(history.calls.length, 2, name);
+		assert.equal(tableRows(history.render()).length, 1, name);
+		assert.ok(history.layouts.includes("retry"), "focus is moved off the button that disappears");
+	}
+});
+
+test("an unanswered price history request times out into the retry state", async () => {
+	const history = await mountPriceHistory({ rpc: () => new Promise(() => {}) });
+	assert.match(renderedNodeText(history.view), /Loading price history/);
+	await history.advance(20_000);
+	assert.equal(history.calls[0].signal.aborted, true);
+	assert.equal(history.render().props.role, "alert");
+});
+
+test("a late answer neither writes to a closed view nor replaces a newer one", async () => {
+	const pending = [];
+	const history = await mountPriceHistory({ rpc: () => new Promise((resolve) => pending.push(resolve)) });
+	history.renderer.unmount();
+	assert.equal(history.calls[0].signal.aborted, true, "leaving the view cancels the request");
+	const writes = history.renderer.writes;
+	pending[0](priceAnswer());
+	await history.advance(0);
+	assert.equal(history.renderer.writes, writes, "no state write after the view was left");
+
+	// An answer that arrives after a newer one does not replace it.
+	const answers = [];
+	const next = await mountPriceHistory({ rpc: () => new Promise((resolve) => answers.push(resolve)) });
+	await next.advance(20_000);
+	allNodes(next.render(), hasClass("dsh-us-button dsh-us-retry"))[0].props.onClick();
+	next.render();
+	await next.advance(0);
+	answers[1](priceAnswer({}, ["USD"]));
+	await next.advance(0);
+	answers[0](priceAnswer({}, ["CNY"]));
+	await next.advance(0);
+	assert.equal(selectValue(next.render(), "currency"), "USD");
+});
+
+test("price numbers are shown as published or configured, without rounding or exponents", () => {
+	const { api } = loadBalanceTestApi();
+	assert.deepEqual([0, 0.003625, 0.03625, 0.1, 27, 13.5, 1e-7, 1.25e-9, 1e21, 0.30000000000000004, 123.456789].map(api.formatRate),
+		["0", "0.003625", "0.03625", "0.1", "27", "13.5", "0.0000001", "0.00000000125", "1000000000000000000000", "0.30000000000000004", "123.456789"]);
+	assert.equal(api.formatPriceDate(Date.parse("2026-09-10T04:00:00Z"), "instant"), "2026-09-10 12:00");
+	assert.equal(api.formatPriceDate(Date.parse("2026-04-23T16:00:00Z"), "date"), "2026-04-24");
+});
+
+test("every price period reason and Pro note has a translation in both languages", () => {
+	const { api } = loadBalanceTestApi();
+	const keys = (dictionary) => Object.keys(dictionary).sort().join();
+	assert.equal(keys(api.zh), keys(api.en));
+	for (const dictionary of [api.zh, api.en]) {
+		for (const entries of Object.values(PRICE_HISTORY)) {
+			for (const entry of entries) assert.ok(dictionary[`usageScope.history.reason.${entry.noticeId}`], entry.noticeId);
+		}
+		for (const notice of PRICE_NOTICES.filter((candidate) => candidate.noteFor)) {
+			assert.ok(dictionary[`usageScope.history.note.${notice.id}`], notice.id);
+		}
+	}
+});
+
+test("the popup switches between usage and price history and places focus after each switch", async () => {
+	const focused = [];
+	const element = (name) => ({ focus: () => focused.push(name), contains: () => false, scrollTop: 40,
+		getBoundingClientRect: () => ({ width: 0, height: 0 }) });
+	const panel = element("panel");
+	const renderer = makeHookRenderer({ attach(view) {
+		for (const node of allNodes(view, (candidate) => candidate.props?.ref)) {
+			const name = node.props["data-action"] ?? (node.props.role === "dialog" ? "panel" : "trigger");
+			node.props.ref.current = name === "panel" ? panel : element(name);
+		}
+	} });
+	const listeners = {};
+	const browser = {
+		document: { body: {}, addEventListener: (name, listener) => { listeners[name] = listener; },
+			removeEventListener: (name) => { delete listeners[name]; } },
+		window: { innerWidth: 1024, innerHeight: 768, addEventListener() {}, removeEventListener() {} }
+	};
+	const { api, advance } = loadBalanceTestApi(renderer.react, undefined, browser);
+	let historyCalls = 0;
+	api.bindPriceHistoryRpc(async () => { historyCalls += 1; return priceAnswer(); });
+	api.bindUsageScopesRpc(async (_base, _method, payload) => refreshResponse(payload));
+	let sessionId = "history-root";
+	const render = () => renderer.render(() => api.BillingStatus({
+		useProjection: (name) => name === "billingLedger" ? refreshLedger() : { next: null, lastUsed: { model: "deepseek-v4-pro" } },
+		t: (key) => key, sessionId
+	}));
+	const find = (view, action) => allNodes(view, (node) => node.props?.["data-action"] === action)[0];
+	const historyView = (view) => allNodes(view, (node) => node.type === api.PriceHistoryView)[0];
+	try {
+		let view = render();
+		findRenderedNode(view, (node) => node.props?.role === "button").props.onClick();
+		view = render();
+		assert.equal(historyView(view), undefined, "no price history request while usage is shown");
+		find(view, "history").props.onClick();
+		panel.scrollTop = 40;
+		view = render();
+		assert.equal(historyView(view).props.sessionModel, "deepseek-v4-pro");
+		assert.equal(focused.at(-1), "back");
+		assert.equal(panel.scrollTop, 0);
+		assert.equal(find(view, "history"), undefined);
+		assert.equal(allNodes(view, (node) => node.type === "section").length, 0);
+		find(view, "back").props.onClick();
+		view = render();
+		assert.equal(historyView(view), undefined);
+		assert.equal(focused.at(-1), "history");
+		assert.equal(allNodes(view, (node) => node.type === "section").length, 4);
+		find(view, "history").props.onClick();
+		view = render();
+		allNodes(view, hasClass("dsh-us-close"))[0].props.onClick();
+		view = render();
+		assert.equal(focused.at(-1), "trigger");
+		assert.equal(allNodes(view, (node) => node.props?.role === "dialog").length, 0);
+		findRenderedNode(view, (node) => node.props?.role === "button").props.onClick();
+		view = render();
+		assert.equal(historyView(view), undefined, "a reopened popup starts with usage");
+		find(view, "history").props.onClick();
+		render();
+		// Escape closes the popup from the price history as from the usage view.
+		listeners.keydown({ key: "Escape", preventDefault() {} });
+		view = render();
+		assert.equal(allNodes(view, (node) => node.props?.role === "dialog").length, 0);
+		assert.equal(focused.at(-1), "trigger");
+		findRenderedNode(view, (node) => node.props?.role === "button").props.onClick();
+		view = render();
+		find(view, "history").props.onClick();
+		render();
+		sessionId = "other-root";
+		view = render();
+		view = render();
+		assert.equal(allNodes(view, (node) => node.props?.role === "dialog").length, 0, "another Session closes the popup");
+		assert.equal(historyCalls, 0, "the request belongs to the mounted view");
+		await advance(0);
+	} finally {
+		renderer.unmount();
+	}
 });

@@ -10,9 +10,9 @@ const [packageJson, host, client, bundle] = await Promise.all([
 	read("../cordis.patch.yml")
 ]);
 
-test("package, Host, client, and bundle use the 0.11.1 identity", () => {
+test("package, Host, client, and bundle use the 0.12.0 identity", () => {
 	assert.equal(packageJson.name, "dsh-usage-scope");
-	assert.equal(packageJson.version, "0.11.1");
+	assert.equal(packageJson.version, "0.12.0");
 	assert.match(host, /export const name = "usage-scope"/);
 	assert.match(client, /id: "dsh-usage-scope"/);
 	assert.match(client, /const NS = "usage-scope"/);
@@ -25,13 +25,13 @@ test("package, Host, client, and bundle use the 0.11.1 identity", () => {
 	assert.doesNotMatch(`${host}\n${client}\n${bundle}`, /dsh-stats-decimal|stats-decimal|statsDecimal|dsh-sd-/);
 });
 
-test("all three Host and client RPC pairs use the same new namespace", () => {
-	for (const endpoint of ["getBalance", "getSessionDailyCost", "getUsageScopes"]) {
+test("all Host and client RPC pairs use the same new namespace", () => {
+	for (const endpoint of ["getBalance", "getSessionDailyCost", "getUsageScopes", "getPriceHistory"]) {
 		assert.ok(host.includes(`path: "/api/usage-scope/${endpoint}"`), `Host path ${endpoint}`);
 		assert.ok(host.includes(`method !== "usage-scope/${endpoint}"`), `Host method ${endpoint}`);
 		assert.ok(client.includes(`"usage-scope/${endpoint}"`), `client method ${endpoint}`);
 	}
-	assert.doesNotMatch(`${host}\n${client}`, /\/api\/stats-decimal|stats-decimal\/(getBalance|getSessionDailyCost|getUsageScopes)/);
+	assert.doesNotMatch(`${host}\n${client}`, /\/api\/stats-decimal|stats-decimal\/(getBalance|getSessionDailyCost|getUsageScopes|getPriceHistory)/);
 });
 
 test("public configuration and billing projection identities remain stable", () => {

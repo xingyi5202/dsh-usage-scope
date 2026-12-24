@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PRICE_HISTORY, PRICE_NOTICES, PRICES, bandForTime, costOf, mergePricing, pricingAt } from "../lib/pricing.js";
+import { PRICE_HISTORY, PRICE_NOTICES, PRICES, bandForTime, costOf, mergePricing, priceHistory, pricingAt } from "../lib/pricing.js";
 import { holidaySpansForClient, isStatutoryPublicHoliday } from "../lib/billing-calendar/index.js";
 
 const FLASH_IDS = [
@@ -233,4 +233,150 @@ test("a built-in model override deliberately applies across its whole history", 
 		}
 	});
 	assert.deepEqual(pricingAt("deepseek-v4-flash", Date.parse("2026-04-24T00:00:00Z"), overridden).cny.valley, { cacheHit: 1, cacheMiss: 2, output: 3 });
+});
+
+const BOTH = ["CNY", "USD"];
+const ONE_MILLION = { cacheHit: "cacheReadTokens", cacheMiss: "uncachedInputTokens", output: "outputTokens" };
+
+// What the ledger charges for a million tokens of one item, or null. The ledger
+// prices with every enabled currency at once.
+function ledgerRate(table, model, band, currencies, currency, item, time) {
+	const cost = costOf({ [ONE_MILLION[item]]: 1_000_000 }, model, band, currencies, table, time);
+	return cost === null ? null : cost[currency];
+}
+
+function assertLedgerRates(shown, table, model, time, currencies = BOTH) {
+	assert.deepEqual(Object.keys(shown), currencies);
+	for (const currency of currencies) {
+		for (const band of ["peak", "valley"]) {
+			for (const item of Object.keys(ONE_MILLION)) {
+				const charged = ledgerRate(table, model, band, currencies, currency, item, time);
+				const listed = shown[currency][band]?.[item] ?? null;
+				const label = `${model} ${currency} ${band} ${item} at ${time}`;
+				if (charged === null || listed === null) assert.equal(listed, charged, label);
+				else assert.ok(Math.abs(listed - charged) <= charged * 1e-12, `${label}: shows ${listed}, ledger charges ${charged}`);
+			}
+		}
+	}
+}
+
+test("the price history lists the rates that the ledger charges, at both ends of every period", () => {
+	const table = mergePricing({});
+	const history = priceHistory(table, BOTH);
+	assert.deepEqual(history.currencies, BOTH);
+	assert.deepEqual(history.models.map((model) => model.id), Object.keys(PRICE_HISTORY));
+	for (const model of history.models) {
+		assert.equal(model.custom, false);
+		assert.deepEqual(model.periods.map((period) => [period.from, period.precision, period.reason]),
+			PRICE_HISTORY[model.id].map((entry) => [entry.effectiveFrom, entry.effectivePrecision, entry.noticeId]));
+		model.periods.forEach((period, index) => {
+			const next = model.periods[index + 1]?.from;
+			for (const time of [period.from, (next ?? Date.parse("2027-06-01T00:00:00+08:00")) - 1]) {
+				assertLedgerRates(period.prices, table, model.id, time);
+			}
+			assert.match(period.links.zhCN, /^https:\/\/api-docs\.deepseek\.com\/zh-cn\//);
+			assert.match(period.links.en, /^https:\/\/api-docs\.deepseek\.com\/(?!zh-cn)/);
+		});
+		assert.equal(costOf({ uncachedInputTokens: 1 }, model.id, "valley", ["CNY"], table, model.periods[0].from - 1), null,
+			"no price is shown or charged before the first period");
+	}
+	const pro = history.models.find((model) => model.id === "deepseek-v4-pro");
+	assert.equal(pro.periods[1].prices.USD.valley.cacheHit, 0.03625);
+	assert.equal(pro.periods[2].prices.USD.peak.cacheHit, 0.003625);
+	assert.deepEqual(pro.periods.map((period) => period.source), ["announcement", "pricing-page", "pricing-page", "announcement"]);
+});
+
+test("Flash IDs show equal prices while they share the official table", () => {
+	const models = Object.fromEntries(priceHistory(mergePricing({}), BOTH).models.map((model) => [model.id, model]));
+	const latest = models["deepseek-flash"].periods.at(-1);
+	assert.deepEqual(models["deepseek-v4-flash"].periods.at(-1), latest);
+	assert.deepEqual(models["deepseek-v4-flash-vision-exp"].periods.at(-1), latest);
+});
+
+test("a cancelled notice and a notice without a rate change are Pro notes and never price steps", () => {
+	const history = priceHistory(mergePricing({}), BOTH);
+	const notes = ["v4-pro-permanent-price", "v4-pro-routing-to-flash"];
+	for (const model of history.models) {
+		assert.deepEqual(model.notices.map((notice) => notice.id), model.id === "deepseek-v4-pro" ? notes : []);
+		for (const period of model.periods) {
+			assert.ok(!notes.includes(period.reason));
+			assert.ok(period.from !== Date.parse("2026-09-14T12:00:00+08:00"));
+			assert.ok(period.from !== Date.parse("2026-06-01T00:00:00+08:00"));
+		}
+	}
+	for (const notice of PRICE_NOTICES.filter((candidate) => candidate.status !== "effective")) {
+		for (const entries of Object.values(PRICE_HISTORY)) assert.ok(entries.every((entry) => entry.noticeId !== notice.id));
+	}
+});
+
+test("only the enabled currencies appear in the price history", () => {
+	const history = priceHistory(mergePricing({}), ["USD"]);
+	assert.deepEqual(history.currencies, ["USD"]);
+	for (const model of history.models) {
+		for (const period of model.periods) assert.deepEqual(Object.keys(period.prices), ["USD"]);
+	}
+});
+
+test("a price missing in one enabled currency is unknown in all of them, as in the ledger", () => {
+	const rates = { cacheHit: 1, cacheMiss: 2, output: 3 };
+	const table = mergePricing({
+		"cny-only": { cny: { peak: rates, valley: rates } },
+		"deepseek-v4-pro": { usd: { peak: { output: -1 } } }
+	});
+	const periodOf = (currencies, id) => priceHistory(table, currencies).models.find((model) => model.id === id).periods[0];
+	const time = Date.parse("2026-12-03T12:00:00+08:00");
+	for (const currencies of [BOTH, ["CNY"], ["USD"]]) {
+		for (const id of ["cny-only", "deepseek-v4-pro"]) assertLedgerRates(periodOf(currencies, id).prices, table, id, time, currencies);
+	}
+	assert.equal(costOf({ outputTokens: 1 }, "cny-only", "peak", BOTH, table, time), null);
+	assert.deepEqual(periodOf(BOTH, "cny-only").prices, { CNY: { peak: null, valley: null }, USD: { peak: null, valley: null } });
+	assert.deepEqual(periodOf(["CNY"], "cny-only").prices, { CNY: { peak: rates, valley: rates } });
+	assert.equal(periodOf(BOTH, "deepseek-v4-pro").prices.CNY.peak, null);
+	assert.notEqual(periodOf(BOTH, "deepseek-v4-pro").prices.CNY.valley, null);
+});
+
+test("overridden and added models show what the ledger applies to their whole history", () => {
+	const override = {
+		"deepseek-v4-pro": { cny: { peak: { output: 99 } } },
+		"zero-model": {
+			cny: { peak: { cacheHit: 0, cacheMiss: 0.1, output: 0.0000001 }, valley: { cacheHit: 1, cacheMiss: 2 } },
+			usd: { peak: { cacheHit: 0, cacheMiss: 1, output: 1 }, valley: { cacheHit: 1, cacheMiss: 1, output: 1 } }
+		},
+		"my-model": {
+			cny: { peak: { cacheHit: 0, cacheMiss: 0.1, output: 0.0000001 }, valley: { cacheHit: 1, cacheMiss: 2 } },
+			usd: { peak: { cacheHit: -1, cacheMiss: 1, output: 1 }, valley: { cacheHit: 1, cacheMiss: "1", output: 1 } },
+			apiKey: "sk-not-a-price"
+		},
+		"write-model": {
+			cny: { peak: { cacheHit: 1, cacheMiss: 1, output: 1, cacheWrite: Number.NaN }, valley: { cacheHit: 1, cacheMiss: 1, output: 1 } },
+			usd: { peak: { cacheHit: 1, cacheMiss: 1, output: 1 }, valley: { cacheHit: 1, cacheMiss: 1, output: 1 } }
+		}
+	};
+	const table = mergePricing(override);
+	const history = priceHistory(table, BOTH);
+	const models = Object.fromEntries(history.models.map((model) => [model.id, model]));
+	for (const id of Object.keys(override)) {
+		const model = models[id];
+		assert.equal(model.custom, true, id);
+		assert.deepEqual(model.notices, [], `${id}: no announcements for custom pricing`);
+		assert.equal(model.periods.length, 1, `${id}: no official steps`);
+		const [period] = model.periods;
+		assert.deepEqual([period.from, period.reason, period.links], [null, null, null]);
+		// Before launch, between official changes and afterwards alike.
+		for (const time of ["2026-01-01", "2026-04-25", "2026-09-14", "2027-06-01"]) {
+			assertLedgerRates(period.prices, table, id, Date.parse(`${time}T12:00:00+08:00`));
+		}
+	}
+	assert.equal(models["deepseek-v4-pro"].periods[0].prices.CNY.peak.output, 99);
+	assert.equal(models["zero-model"].periods[0].prices.CNY.peak.cacheHit, 0, "a configured zero stays zero");
+	assert.equal(models["zero-model"].periods[0].prices.CNY.valley, null, "an incomplete band is unknown");
+	assert.equal(models["zero-model"].periods[0].prices.USD.valley, null, "in every enabled currency");
+	assert.deepEqual(models["my-model"].periods[0].prices, { CNY: { peak: null, valley: null }, USD: { peak: null, valley: null } });
+	for (const currency of BOTH) {
+		assert.equal(models["write-model"].periods[0].prices[currency].peak, null);
+		assert.deepEqual(models["write-model"].periods[0].prices[currency].valley, { cacheHit: 1, cacheMiss: 1, output: 1 });
+	}
+	assert.doesNotMatch(JSON.stringify(history), /sk-not-a-price|apiKey/);
+	assert.equal(models["deepseek-flash"].custom, false);
+	assert.equal(models["deepseek-v4-flash"].periods.length, 4);
 });

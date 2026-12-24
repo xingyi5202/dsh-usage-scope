@@ -6,7 +6,7 @@
 
 [English](README.md) | 中文
 
-> 本文件是与插件版本 `0.11.1` 对应的中文理解快照。发生冲突时，以英文版 `README.md` 为准；快照版本和同步状态见[本地化清单](docs/localization-manifest.json)。
+> 本文件是与插件版本 `0.12.0` 对应的中文理解快照。发生冲突时，以英文版 `README.md` 为准；快照版本和同步状态见[本地化清单](docs/localization-manifest.json)。
 
 这是一个运行于 DeepSeek Harness Desktop 应用、提供 DeepSeek 本地费用估算的 Cordis 插件。它保留 DSH 原生可展开会话统计，并增加 Session 与子智能体费用估算、DeepSeek 余额和当前计价时段。Host 根据 Session 用量事件和配置的模型价格计算估算值，不代表官方账单。余额通过 Host 侧 RPC 查询，API Key 不会进入 renderer 或 Session 日志。
 
@@ -21,6 +21,7 @@
 - 显示累计费用、当前客户端本地日期费用、独立的本地今日 profile 汇总，以及所选 provider 的 CNY/USD 余额。
 - 刷新时复用已验证的 Session 汇总，并在支持时合并读取用量和子代理目录。大型 profile 首次计算本地今日费用仍可能需要较长时间。
 - 为大型 profile 提供两个实验选项，默认均关闭：本地今日的重启缓存，以及使用额外进程的并行读取。[设置方法](#本地今日的实验选项)
+- 在详情弹窗中显示各模型的价格历史：高峰与空闲时段的缓存命中、缓存未命中和输出价格的阶梯图与表格。
 - 根据每条事件发生时的历史模型价格、缓存桶、输出 token 及北京时间计价时段重放费用。
 - 显示当前北京时间日期类型和计价时段：工作日高峰/空闲、周末空闲或带名称的法定节假日。界面会显示本地化节日名称。
 - 周六、周日（包括调休上班日）和已编入日历的中国法定节假日始终使用谷价。可为内置模型或其他模型配置完整价格。
@@ -47,15 +48,16 @@
 - `0.10.4` 支持 DSH `v0.3.0-rc.4` 和 `v0.2.2-rc.5` 的官方 API 密钥提供方标签。隔离的 rc.4 Host 和 Web 渲染器加载了插件，Host 成功响应了三种用量范围。Desktop 已打开会话的计费栏布局与切换、真实账户余额访问尚未验证。全面运行时资格验证仍未完成。[兼容范围](DEVELOPMENT.md#0104-host-compatibility)
 - `0.11.0` 已在 DSH `v0.3.0-rc.4` 上检查：隔离的 Host 加载了插件，并响应了三种用量范围。最低 DSH 版本不变。真实账户余额和全面运行时资格验证仍未完成。[兼容范围](DEVELOPMENT.md#0110-host-compatibility)
 - `0.11.1` 以同样方式在官方 DSH Desktop `v0.3.0-rc.5` 上检查，包括其应用窗口。[本地今日的实验选项](#本地今日的实验选项)要求 DSH `v0.3.0-rc.4` 或更高版本。已在 Windows 上使用 `v0.3.0-rc.4` 和 `v0.3.0-rc.5` 验证；与更高版本的兼容性尚未验证。真实账户余额和全面运行时资格验证仍未完成。[兼容范围](DEVELOPMENT.md#0111-host-compatibility)
+- `0.12.0` 增加价格历史视图。其 Host 路由已在 DSH `v0.3.0-rc.5` 的隔离 Web Host 上调用。该视图已在 Windows 上的 DSH Desktop `v0.3.0-rc.5` 中以一种窗口尺寸、中文界面和浅色主题检查：视图可打开，并显示 Flash 和 Pro 的 CNY 与 USD 价格；用滑块和键盘选择价格区间、滚动、按 Escape 以及在系统浏览器中打开公告链接均正常。该检查之后作了一项修正，使弹窗保持在 Windows 标题栏下方。修正后，在同一窗口中，`deepseek-v4-pro` 的高弹窗上“返回”和“关闭”均有效。最低 DSH 版本不变。[验证范围](DEVELOPMENT.md#0120-price-history)
 - Desktop 使用独立的 `desktop` profile。安装后需在该 profile 启用费用配置。
 - 本地今日通过 DSH SessionQuery 读取当前 profile 的 Session 日志，不依赖 API Key 或账户登录认证。优先使用公开 `observeSession` 读取路径；不可用时回退到 `readSession`。Desktop renderer 提供本地 IANA 时区。
 - 插件使用 ESM JavaScript，依赖 `@deepseek-ai/schemastery` 和 `zod`。
 
 ~~~text
 lib/index.js             Host 插件、费用 projection、provider/树聚合和 RPC 路由
-lib/client.js            响应式 Usage & Billing UI、账务详情、本地化和余额轮询
+lib/client.js            响应式 Usage & Billing UI、账务详情、价格历史、本地化和余额轮询
 lib/usage.js             Session 与子智能体账务共用的 provider usage fold
-lib/pricing.js           价格表、价格覆盖、费用计算、北京时间计价时段
+lib/pricing.js           价格表、价格覆盖、费用计算、北京时间计价时段、价格历史数据
 lib/session-usage.js     单个 Session 的费用与 token 汇总
 lib/local-cache.js       本地今日的重启缓存（实验功能）
 lib/parallel-read.js     并行读取（实验功能）；读取进程为 lib/session-worker.js
@@ -83,6 +85,8 @@ DSH 原生统计保持不变。插件在 composer 下方、原生统计 pills �
 - **余额**：所选 provider 的独立余额。
 
 详情弹窗为每个 scope 增加缓存命中和逐行 token：输入、缓存读取、缓存写入、输出、推理。Ready scope 不重复显示正常状态；partial、unknown、unavailable 仍可见。子智能体状态只根据后代用量判断，不受当前 Session 计价状态影响。`Partial` 表示成员关系不完整，可与费用未知同时出现；已经观察到但无法定价的用量不会显示为零金额。仅在成员关系完整且确认没有子智能体时，compact 显示 `未使用`，详情只显示简洁说明。多智能体树合计只作为轻量解释行，不是主要组成项。
+
+详情弹窗中的**价格历史**将用量详情替换为某一模型在某一启用币种下的价格，**返回**切换回去。默认选择当前已打开会话的模型（该模型有价格时），否则选择 `deepseek-flash`。三张阶梯图从该模型首个有记录的价格开始，显示每百万 token 的缓存命中、缓存未命中和输出价格，各含高峰线和空闲线。可用指针或滑块选择价格区间并读取数值。表格从新到旧列出全部价格区间，包含生效日期以及官方公告链接；没有带日期的公告记录时链接到当前价格页。时间为北京时间（UTC+8）。仅相隔一天的价格区间在时间轴上几乎重合，请使用滑块或表格查看。配置了 `overridePricing` 的模型标记为自定义价格，显示适用于其全部历史的配置价格。高峰或空闲价格只要在任一启用币种下不完整，就在每个币种下都显示为未知，因为其费用未知。缓存写入价格不显示。
 
 在 DSH `v0.2.2-rc.5` 中，空白新会话最初只显示居中的输入框，没有计费栏。进入对话后，即使原生统计尚未出现，计费栏也会随输入卡片的宽度和最大宽度显示。移除计费栏后，原生 dock 恢复自身的宽度分配。
 
